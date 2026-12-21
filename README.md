@@ -5,9 +5,8 @@ the Week 2 delivery harness. It finds teams, writes to them, answers only what t
 calls, and hands signed pilots to the harness through Factory contract v1, over weeks of virtual time, under the
 owner's rules.
 
-Status (2026-12-21): T0, the repository setup. The plan is in
-[`docs/superpowers/plans/2026-12-21-operator-agent.md`](docs/superpowers/plans/2026-12-21-operator-agent.md); the brief
-is kept locally in `docs/spec/` (not committed).
+Status (2026-12-21): T0, the repository setup. The plan, the brief and notes on Sim Hours are kept privately in
+`docs/` (not published).
 
 ## Layout so far
 

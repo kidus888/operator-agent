@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# From Week 2 (delivery-harness@e1e8859, scripts/set_secret.sh); only the default variable name changed.
-# Put a secret in .env without showing it on screen: the Sim Hours registration secret (OPERATOR_SECRET, the
+# From Week 2 (delivery-harness@e1e8859, scripts/set_secret.sh); only the default variable name changed
+# (SIMHOURS_RELAY_KEY; scripts/set_secret.sh SIMHOURS_SIGNING_SECRET for an HTTPS endpoint).
+# Put a secret in .env without showing it on screen: the Sim Hours relay key (SIMHOURS_RELAY_KEY, the
 # default) or another variable, such as a new NVIDIA key.
 #   scripts/set_secret.sh                  (paste the registration secret when asked, then Enter)
 #   scripts/set_secret.sh NVIDIA_API_KEY   (paste the new key when asked, then Enter)
 set -eu
 cd "$(dirname "$0")/.."
-NAME="${1:-OPERATOR_SECRET}"
+NAME="${1:-SIMHOURS_RELAY_KEY}"
 case "$NAME" in *[!A-Z0-9_]*|"") echo "Not a variable name: $NAME" >&2; exit 1;; esac
 [ -t 0 ] || { echo "No keyboard here: run this in your own terminal window, not with ! in Claude Code. .env is unchanged." >&2; exit 1; }
 read -rsp "Paste the value for $NAME (it will not be shown), then press Enter: " secret

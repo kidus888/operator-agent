@@ -1,5 +1,5 @@
-# course materials, kept local
-docs/spec/
+# private, never published: the course brief, Sim Hours notes and the plan
+docs/
 .env
 var/
 __pycache__/
