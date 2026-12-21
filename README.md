@@ -5,16 +5,20 @@ the Week 2 delivery harness. It finds teams, writes to them, answers only what t
 calls, and hands signed pilots to the harness through Factory contract v1, over weeks of virtual time, under the
 owner's rules.
 
-Status (2026-12-21): T0, the repository setup, and T2, the business as data: the owner, two products and 14 rules
-as registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them. The plan, the brief and notes on Sim Hours are kept privately in
-`docs/` (not published).
+Status (2026-12-21): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
+registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; and T3, the state store,
+the registry's version history, the virtual clock and the trace. The plan, the brief and notes on Sim Hours are kept privately
+in `docs/` (not published).
 
 ## Layout so far
 
 | Path | What it is |
 | --- | --- |
 | `registry/` | The business as data: JSON schemas, the owner entry (goal, approvals, availability, rules R1-R14) and the product entries (offer, claims with evidence, limits, delivery channel) |
-| `opagent/registry.py` | Loads the registry and refuses any entry that fails its schema or the cross-checks |
+| `opagent/registry.py` | Loads the registry and refuses any entry that fails its schema or the cross-checks; in the store, keeps every version of every entry (change, rollback, export) |
+| `opagent/store.py` | SQLite in WAL mode: transactions, numbered migrations, and JSONL mirrors written only after commit |
+| `opagent/clock.py` | The virtual clock (never goes back, survives a restart) and the owner's business days and call windows |
+| `opagent/trace.py` | One JSONL row per step, with credentials hidden by key and by shape |
 | `OFFER.md`, `RULES.md` | Generated from the registry by `scripts/render.py`; a test fails if they differ from it |
 | `opagent/llm.py` | Model calls: streamed, metered, a backup chain, a budget per scope, the kill switch (`$OPAGENT_WORK/KILL`) |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |

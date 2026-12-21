@@ -8,13 +8,21 @@ Cross-checks a schema cannot express:
 - claim, limit, objection and rule ids are unique within their entry;
 - an objection cites only claims and limits its own product has;
 - a pilot's maximum equals its price per unit times its units (no figure in the offer that the others do not imply).
+
+At run time the store holds every version of every entry (`seed_store`, `change`, `rollback`): a change is validated
+together with every other current entry and appended as the next version, the old one marked `replaced_by`; nothing is
+ever rewritten. `export` writes the current versions back to YAML, and `versions_used` is what each message records.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from datetime import date
+from typing import Any, Callable
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -112,3 +120,151 @@ def _dupes(what: str, ids: list[str]) -> list[str]:
             out.append(f"{what}: {i} appears twice")
         seen.add(i)
     return out
+
+
+# --- the versioned registry in the store (T3) ---------------------------------------------------------------------
+
+FOLDER = {kind: folder for folder, kind in KINDS.items()}      # owner -> owners
+
+
+class RegistryError(ValueError):
+    def __init__(self, problems: list[str]):
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def digest(body: dict) -> str:
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def current(store, kind: str, key: str) -> dict | None:
+    row = store.one("SELECT body FROM registry WHERE kind=? AND id=? AND replaced_by IS NULL", kind, key)
+    return json.loads(row["body"]) if row else None
+
+
+def current_all(store, kind: str) -> dict[str, dict]:
+    rows = store.all("SELECT id, body FROM registry WHERE kind=? AND replaced_by IS NULL ORDER BY id", kind)
+    return {r["id"]: json.loads(r["body"]) for r in rows}
+
+
+def history(store, kind: str, key: str) -> list[dict]:
+    """Every version of one entry, oldest first, each with who made it, why, when and what replaced it."""
+    rows = store.all("SELECT version, by, why, at_virtual, hash, replaced_by, body FROM registry "
+                     "WHERE kind=? AND id=? ORDER BY version", kind, key)
+    return [{**r, "body": json.loads(r["body"])} for r in rows]
+
+
+def as_seed(store) -> Seed:
+    """The current version of every entry, in the shape `problems` checks."""
+    return Seed(**{folder: current_all(store, kind) for folder, kind in KINDS.items()})
+
+
+def versions_used(store, *refs: tuple[str, str]) -> dict[str, int]:
+    """{"kind:id": version} for the given entries, or for every current entry: stamped on each message (plan A2)."""
+    if refs:
+        out = {}
+        for kind, key in refs:
+            row = store.one("SELECT version FROM registry WHERE kind=? AND id=? AND replaced_by IS NULL", kind, key)
+            if row is None:
+                raise RegistryError([f"no {kind} entry {key!r}"])
+            out[f"{kind}:{key}"] = row["version"]
+        return out
+    rows = store.all("SELECT kind, id, version FROM registry WHERE replaced_by IS NULL ORDER BY kind, id")
+    return {f"{r['kind']}:{r['id']}": r["version"] for r in rows}
+
+
+def seed_store(store, seed: Seed | None = None, root: Path = ROOT, clock=None) -> list[str]:
+    """Bring the files into the store. An entry the store lacks, or whose file has a higher version, is added; a file
+    whose version the store already has must match it exactly, so an edit made without a new version number is refused
+    rather than lost. A file older than the store is left alone (`export` brings the files up to date)."""
+    seed = seed or load(root)
+    bad = problems(seed, root)
+    if bad:
+        raise RegistryError(bad)
+    added = []
+    with store.tx():
+        for folder, kind in KINDS.items():
+            for key, body in getattr(seed, folder).items():
+                have = store.one("SELECT version, hash FROM registry WHERE kind=? AND id=? AND replaced_by IS NULL", kind, key)
+                if have and body["version"] < have["version"]:
+                    continue
+                if have and body["version"] == have["version"]:
+                    if have["hash"] != digest(body):
+                        raise RegistryError([f"{kind} {key} v{body['version']}: the file differs from the stored "
+                                             "version; give the change a new version number"])
+                    continue
+                last = body["lineage"][-1] if body.get("lineage") else {}
+                _insert(store, kind, key, body, by="seed", why=last.get("why", "seed"), clock=clock)
+                added.append(f"{kind}:{key} v{body['version']}")
+    return added
+
+
+def change(store, kind: str, key: str, edit: Callable[[dict], object], *, by: str, why: str,
+           clock=None, root: Path = ROOT) -> dict:
+    """Make the next version of one entry: `edit` changes a copy of the current body in place (what it returns is
+    ignored). The result is checked with every other current entry; on any problem RegistryError is raised and nothing is stored. An edit
+    that changes nothing makes no version. Returns the current body afterwards."""
+    with store.tx():
+        cur = current(store, kind, key)
+        if cur is None:
+            raise RegistryError([f"no {kind} entry {key!r}"])
+        body = copy.deepcopy(cur)
+        edit(body)
+        return _append(store, kind, key, body, cur, by=by, why=why, clock=clock, root=root)
+
+
+def rollback(store, kind: str, key: str, to_version: int, *, by: str, why: str, clock=None, root: Path = ROOT) -> dict:
+    """A new version whose content is that of `to_version`; the versions between stay in the history."""
+    with store.tx():
+        cur = current(store, kind, key)
+        old = store.one("SELECT body FROM registry WHERE kind=? AND id=? AND version=?", kind, key, to_version)
+        if cur is None or old is None:
+            raise RegistryError([f"no {kind} entry {key!r} v{to_version}"])
+        body = json.loads(old["body"])
+        body["lineage"] = cur["lineage"]
+        return _append(store, kind, key, body, cur, by=by, why=f"rollback to v{to_version}: {why}", clock=clock, root=root)
+
+
+def export(store, root: Path) -> list[Path]:
+    """Write the current version of every entry to `root/<owners|products>/<id>.yaml`."""
+    out = []
+    for folder, kind in KINDS.items():
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        for key, body in current_all(store, kind).items():
+            path = root / folder / f"{key}.yaml"
+            path.write_text(f"# Exported from the store: {kind} {key} v{body['version']}. Seed files keep their comments;\n"
+                            "# this file is the stored version as data.\n"
+                            + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=118))
+            out.append(path)
+    return out
+
+
+def _append(store, kind, key, body, cur, *, by, why, clock, root) -> dict:
+    if body.get("id") != key:
+        raise RegistryError([f"{kind} {key}: an entry's id cannot change (got {body.get('id')!r})"])
+    strip = lambda b: {k: v for k, v in b.items() if k not in ("version", "lineage")}    # noqa: E731
+    if digest(strip(body)) == digest(strip(cur)):
+        return cur
+    version = cur["version"] + 1
+    at = clock.iso() if clock is not None else date.today().isoformat()
+    body["version"] = version
+    body["lineage"] = list(body.get("lineage", [])) + [{"version": version, "by": by, "at": at, "why": why}]
+    seed = as_seed(store)
+    getattr(seed, FOLDER[kind])[key] = body
+    bad = problems(seed, root)
+    if bad:
+        raise RegistryError(bad)
+    _insert(store, kind, key, body, by=by, why=why, clock=clock)
+    return body
+
+
+def _insert(store, kind, key, body, *, by, why, clock) -> None:
+    h, at_virtual, now = digest(body), (clock.iso() if clock is not None else None), time.time()
+    with store.tx():
+        store.execute("UPDATE registry SET replaced_by=? WHERE kind=? AND id=? AND replaced_by IS NULL",
+                      body["version"], kind, key)
+        store.execute("INSERT INTO registry (kind, id, version, body, hash, by, why, at_virtual, created, replaced_by) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                      kind, key, body["version"], json.dumps(body, sort_keys=True), h, by, why, at_virtual, now)
+        store.mirror("registry", {"kind": kind, "id": key, "version": body["version"], "hash": h, "by": by,
+                                  "why": why, "at_virtual": at_virtual, "created": round(now, 3), "body": body})
