@@ -9,7 +9,8 @@ Status (2026-12-21): T0, the repository setup; T2, the business as data: the own
 registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; T3, the state store,
 the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
 records, every call metered, R12's caps checked before each call; and T5, the safety core: every action's policy
-tier, the claims check, and untrusted text. The plan, the brief and notes on Sim Hours are kept privately
+tier, the claims check, and untrusted text; and T6, the ports every outside effect goes through, a local sandbox
+world, and the two delivery channels. The plan, the brief and notes on Sim Hours are kept privately
 in `docs/` (not published).
 
 ## Layout so far
@@ -26,6 +27,10 @@ in `docs/` (not published).
 | `opagent/policy.py` | Every action's tier before it runs (act, act and notify, wait for the owner, never): hard stops in code, the owner's rules as gates, approvals |
 | `opagent/claims.py` | What a message may say: cited claims must exist, every figure must come from the registry, a small model checks the rest |
 | `opagent/untrusted.py` | Prospect text framed as data; injection signals from heuristics and a small model |
+| `opagent/services/ports.py` | The ports (mail, directory, pipeline, calendar, approvals, owner channel, delivery): one effect per idempotency key, `find(key)` to reconcile |
+| `opagent/services/local.py` | The local sandbox world (its own SQLite file): mail only to sandbox people on reserved domains, and fault injection (down, lost reply, duplicate, delay) |
+| `opagent/services/factory.py` | Factory contract v1 client (signed calls; tested against Week 2's own front door), and a stand-in front door that tracks orders but builds nothing |
+| `opagent/services/channels.py` | The `owner_calendar` delivery channel; a product's entry picks its channel |
 | `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |

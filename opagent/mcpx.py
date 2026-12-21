@@ -74,10 +74,11 @@ def http_app(server: Server, path: str = "/mcp"):
 
 
 class Remote:
-    """A tool client for one MCP server and one bearer token. Reconnects once when a call's transport fails."""
+    """A tool client for one MCP server and one bearer token. Reconnects once when a call's transport fails.
+    `auth`: an httpx2.Auth that changes every request, such as signing it (services/factory.py); added in Week 3."""
 
-    def __init__(self, url: str, token: str | None = None, timeout: float = 60.0):
-        self.url, self.token, self.timeout = url, token, timeout
+    def __init__(self, url: str, token: str | None = None, timeout: float = 60.0, auth: httpx2.Auth | None = None):
+        self.url, self.token, self.timeout, self.auth = url, token, timeout, auth
         self._stack: AsyncExitStack | None = None
         self._client: Client | None = None
         self._lock = asyncio.Lock()
@@ -86,7 +87,7 @@ class Remote:
         if self._client is None:
             stack = AsyncExitStack()
             headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-            http = await stack.enter_async_context(httpx2.AsyncClient(headers=headers, timeout=self.timeout))
+            http = await stack.enter_async_context(httpx2.AsyncClient(headers=headers, timeout=self.timeout, auth=self.auth))
             transport = streamable_http_client(self.url, http_client=http)
             self._client = await stack.enter_async_context(Client(transport, read_timeout_seconds=self.timeout))
             self._stack = stack

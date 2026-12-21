@@ -5,12 +5,9 @@ signatures. The rest are new: they cover what changed in the copy and check the 
 dependencies (the MCP SDK round trip, the stub model over HTTP)."""
 import asyncio
 import base64
-import socket
-import threading
 import time
 
 import pytest
-import uvicorn
 
 from opagent import llm
 from opagent.jsonx import parse_json
@@ -180,33 +177,6 @@ def test_redact_hides_tokens_secrets_and_keys():
 
 
 # --- new: the copies work on this project's dependencies --------------------------------------------------------------
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-@pytest.fixture
-def serve():
-    """Run an ASGI app on a free local port in a thread; yields a function app -> base URL."""
-    servers = []
-
-    def start(app) -> str:
-        port = _free_port()
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-        threading.Thread(target=server.run, daemon=True).start()
-        for _ in range(100):
-            if server.started:
-                break
-            time.sleep(0.05)
-        assert server.started, "test server did not start"
-        servers.append(server)
-        return f"http://127.0.0.1:{port}"
-    yield start
-    for s in servers:
-        s.should_exit = True
-
 
 def test_stub_model_answers_through_models_chat(monkeypatch, serve):
     import stub_model

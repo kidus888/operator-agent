@@ -83,8 +83,11 @@ def work_dir() -> Path:
 
 
 class Store:
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, migrations: list[tuple[int, str, str]] | None = None):
+        """`migrations`: this database's own list; the agents' state store by default. The local sandbox world
+        (services/local.py) passes its own, so the world and our state never share a file."""
         self.path = Path(path) if path else work_dir() / "opagent.db"
+        self.migrations = MIGRATIONS if migrations is None else migrations
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path, isolation_level=None)    # autocommit; tx() opens explicit transactions
         self.db.row_factory = sqlite3.Row
@@ -166,7 +169,7 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, ran REAL NOT NULL)")
         done = {r["version"] for r in self.all("SELECT version FROM migrations")}
         ran = []
-        for version, name, sql in MIGRATIONS:
+        for version, name, sql in self.migrations:
             if version in done:
                 continue
             with self.tx():
