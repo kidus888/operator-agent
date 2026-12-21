@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opagent.local/schemas/context_recipe.schema.json",
+  "title": "Context recipe",
+  "description": "What enters one agent's context, in order, from which source, in what form and size budget, and what is kept out. One field of each agent's record (T8). Sections from the registry and the owner's lessons form the stable prefix (the system prompt); the rest is about one subject and follows. Budgets are in estimated tokens (about 4 characters a token); a section over its budget is cut by whole facts, summarized, or flagged, never cut mid-fact.",
+  "type": "object",
+  "required": ["sections", "exclude"],
+  "additionalProperties": false,
+  "properties": {
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["source", "form", "budget_tokens"],
+        "additionalProperties": false,
+        "properties": {
+          "source": {"enum": ["instructions", "offer", "owner", "lessons", "prospect_file", "consent", "thread", "commitments"]},
+          "form": {"type": "string", "description": "How the source is shown; each source has its own forms (opagent/context.py, FORMS)"},
+          "budget_tokens": {"type": "integer", "minimum": 50},
+          "k": {"type": "integer", "minimum": 1, "description": "thread: messages kept word for word; lessons: how many"},
+          "products": {"type": "array", "items": {"type": "string"}, "description": "offer: only these products (default: every live one)"}
+        }
+      }
+    },
+    "exclude": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What this agent must never see: sources (as above) or kinds of data such as other_prospects, pipeline_totals or raw_owner_notes. A section naming an excluded source is an error."
+    }
+  }
+}

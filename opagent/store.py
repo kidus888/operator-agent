@@ -1,7 +1,7 @@
 """The state store: one SQLite file in WAL mode, changed only inside transactions.
 
-Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table; T4: spend); a migration
-runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
+Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table; T4: spend;
+T7: memory); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
 state change and the action it implies are written together or not at all (the outbox, T9, depends on it).
 
 Durability: WAL with synchronous=FULL, so a committed transaction survives the process being killed (`kill -9`) and
@@ -61,6 +61,76 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX spend_day_agent ON spend (day, agent);
         CREATE INDEX spend_run ON spend (run_id);
     """),
+    (3, "T7: memory, the threads, commitments, summaries and suppression", """
+        -- Memory in three scopes. An entry is never changed: a new value for the same (scope, subject, key) is a new
+        -- row, and the old row points to it. Forgetting erases the value and keeps only that something was erased.
+        CREATE TABLE memory (
+            id            INTEGER PRIMARY KEY,
+            scope         TEXT NOT NULL CHECK (scope IN ('prospect', 'work', 'business')),
+            subject       TEXT NOT NULL,      -- prospect: a person or company id; work: a person, order or 'system'; business: the owner or a product id
+            key           TEXT NOT NULL,
+            value         TEXT,               -- JSON; NULL once forgotten
+            source_kind   TEXT NOT NULL,      -- inbound | outbound | owner | research | agent | system
+            source_id     TEXT NOT NULL,      -- the message, owner event or trace step it came from
+            by            TEXT NOT NULL,      -- who wrote it: agent id@version, owner or system
+            at            TEXT NOT NULL,      -- virtual time
+            replaced_by   INTEGER REFERENCES memory (id),
+            forgotten_at  TEXT
+        );
+        CREATE INDEX memory_current ON memory (scope, subject, key) WHERE replaced_by IS NULL;
+        -- Our record of each thread: what we sent and what we received, one row per message however often it arrived.
+        CREATE TABLE messages (
+            seq           INTEGER PRIMARY KEY,
+            event_id      TEXT NOT NULL UNIQUE,
+            subject       TEXT NOT NULL,      -- the person id
+            thread        TEXT NOT NULL,
+            direction     TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+            from_addr     TEXT,
+            to_addr       TEXT,
+            title         TEXT,               -- the subject line
+            body          TEXT,               -- NULL once forgotten
+            at            TEXT NOT NULL,
+            forgotten_at  TEXT
+        );
+        CREATE INDEX messages_thread ON messages (subject, thread, seq);
+        -- Promises, ours and theirs: a table, so no summary can lose one.
+        CREATE TABLE commitments (
+            id            INTEGER PRIMARY KEY,
+            key           TEXT NOT NULL UNIQUE,
+            subject       TEXT NOT NULL,
+            thread        TEXT,
+            by            TEXT NOT NULL CHECK (by IN ('us', 'them')),
+            text          TEXT,               -- NULL once forgotten
+            source_id     TEXT NOT NULL,      -- the message it was made in
+            made_at       TEXT NOT NULL,
+            due_at        TEXT NOT NULL,
+            due_guessed   INTEGER NOT NULL DEFAULT 0,
+            extracted_by  TEXT NOT NULL,      -- a model id, heuristic, or the agent that made it
+            status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled')),
+            closed_by     TEXT,
+            closed_at     TEXT,
+            note          TEXT
+        );
+        CREATE INDEX commitments_open ON commitments (subject, due_at) WHERE status = 'open';
+        -- A thread's earlier messages, summarized once up to a message.
+        CREATE TABLE summaries (
+            subject       TEXT NOT NULL,
+            thread        TEXT NOT NULL,
+            upto_seq      INTEGER NOT NULL,
+            text          TEXT NOT NULL,
+            made_by       TEXT NOT NULL,      -- a model id, or digest
+            at            TEXT NOT NULL,
+            PRIMARY KEY (subject, thread, upto_seq)
+        );
+        -- Addresses never to contact again, kept only as a keyed hash.
+        CREATE TABLE suppression (
+            hash          TEXT PRIMARY KEY,   -- HMAC-SHA256 of the lowercased address with this store's own key
+            kind          TEXT NOT NULL,      -- forgotten | opted_out
+            at            TEXT NOT NULL,
+            why           TEXT NOT NULL,
+            erased        INTEGER NOT NULL DEFAULT 0
+        );
+    """),
 ]
 
 
@@ -95,6 +165,7 @@ class Store:
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA busy_timeout=5000")
+        self.db.execute("PRAGMA secure_delete=ON")       # freed space is zeroed, so a forgotten value leaves no trace (T7)
         self._depth = 0
         self._pending: list[tuple[str, dict]] = []
         self.mirror_dir = self.path.parent / "mirror"
