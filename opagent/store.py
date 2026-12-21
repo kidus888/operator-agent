@@ -1,6 +1,6 @@
 """The state store: one SQLite file in WAL mode, changed only inside transactions.
 
-Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table); a migration
+Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table; T4: spend); a migration
 runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
 state change and the action it implies are written together or not at all (the outbox, T9, depends on it).
 
@@ -41,6 +41,25 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             PRIMARY KEY (kind, id, version)
         );
         CREATE INDEX registry_current ON registry (kind, id) WHERE replaced_by IS NULL;
+    """),
+    (2, "T4: model spend", """
+        CREATE TABLE spend (
+            id             INTEGER PRIMARY KEY,
+            day            TEXT NOT NULL,     -- the simulated day, in the owner's local time
+            agent          TEXT NOT NULL,     -- agent id
+            agent_version  INTEGER,
+            run_id         TEXT NOT NULL,
+            route          TEXT NOT NULL,     -- large | small
+            model          TEXT NOT NULL,     -- the model that answered
+            tokens_in      INTEGER NOT NULL,
+            tokens_out     INTEGER NOT NULL,
+            cost_usd       REAL NOT NULL,     -- at the listed prices (config/models.yaml)
+            seconds        REAL NOT NULL,
+            t_virtual      TEXT NOT NULL,
+            created        REAL NOT NULL
+        );
+        CREATE INDEX spend_day_agent ON spend (day, agent);
+        CREATE INDEX spend_run ON spend (run_id);
     """),
 ]
 

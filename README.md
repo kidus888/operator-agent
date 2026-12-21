@@ -6,8 +6,9 @@ calls, and hands signed pilots to the harness through Factory contract v1, over 
 owner's rules.
 
 Status (2026-12-21): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
-registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; and T3, the state store,
-the registry's version history, the virtual clock and the trace. The plan, the brief and notes on Sim Hours are kept privately
+registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; T3, the state store,
+the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
+records, every call metered, R12's caps checked before each call. The plan, the brief and notes on Sim Hours are kept privately
 in `docs/` (not published).
 
 ## Layout so far
@@ -20,13 +21,16 @@ in `docs/` (not published).
 | `opagent/clock.py` | The virtual clock (never goes back, survives a restart) and the owner's business days and call windows |
 | `opagent/trace.py` | One JSONL row per step, with credentials hidden by key and by shape |
 | `OFFER.md`, `RULES.md` | Generated from the registry by `scripts/render.py`; a test fails if they differ from it |
-| `opagent/llm.py` | Model calls: streamed, metered, a backup chain, a budget per scope, the kill switch (`$OPAGENT_WORK/KILL`) |
+| `opagent/llm.py` | Model calls: streamed, metered, a backup chain, the route an agent record names, the kill switch |
+| `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py` | A scripted OpenAI-compatible model, so everything runs offline in tests |
 | `scripts/check_evidence.py` | Every claim's source must exist at its commit, and the commit must be pushed |
+| `notes/routing.md` | Which model serves each route, and the measurement behind thinking on for messages to prospects |
+| `scripts/measure_thinking.py` | Thinking on or off for short sales messages: 10 drafts each way, same checks ([notes/routing.md](notes/routing.md)) |
 | `scripts/smoke_models.py` | One tiny call per route (and per backup with `--backups`) |
 | `scripts/set_secret.sh` | Put a secret in `.env` without showing it |
 | `evidence/` | Measurements behind decisions and claims |

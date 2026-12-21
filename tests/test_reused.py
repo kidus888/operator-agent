@@ -88,7 +88,7 @@ class Run:
     def __init__(self, model="big"):
         self.model, self.cost_usd, self.calls = model, 0.0, []
 
-    def add(self, tin, tout, cost):
+    def add(self, tin, tout, cost, *, model="", seconds=0.0):
         self.calls.append((tin, tout, cost))
         self.cost_usd += cost
 
@@ -98,7 +98,7 @@ def test_a_model_that_stops_answering_hands_its_calls_to_a_backup(monkeypatch):
     cfg = {"providers": {"p": {"base_url": "http://x", "key_env": "NOPE"}},
            "models": {"large": {"provider": "p", "id": "big", "backup": ["b1", "b2"]}, "b1": {"provider": "p", "id": "spare"},
                       "b2": {"provider": "p", "id": "last"}},
-           "routes": {"implement": {"model": "large", "params": {"reasoning_effort": "low"}}}, "limits": {"budget_usd": 5}}
+           "routes": {"implement": {"model": "large", "params": {"reasoning_effort": "low"}}}}
     calls = []
 
     async def fake(m, system, user, max_tokens, temperature):
@@ -114,16 +114,16 @@ def test_a_model_that_stops_answering_hands_its_calls_to_a_backup(monkeypatch):
     monkeypatch.setattr(llm.asyncio, "sleep", no_wait)
     monkeypatch.setattr(llm, "_DOWN", {})
     models, run = llm.Models(cfg, killed=lambda: False), Run()
-    assert asyncio.run(models.chat("implement", "o", run, "s", "u")) == "answer"
+    assert asyncio.run(models.chat("implement", run, "s", "u")) == "answer"
     assert [c[0] for c in calls] == ["big", "big", "spare"]     # two misses, then the backup
     assert calls[2][1] == {}                                   # the route's settings are for its own model, not the backup's
     assert "backup spare" in run.model                         # the record names the model that answered
     calls.clear()
-    asyncio.run(models.chat("implement", "o", Run(), "s", "u"))
+    asyncio.run(models.chat("implement", Run(), "s", "u"))
     assert [c[0] for c in calls] == ["spare"]                  # for a while, straight to the backup
     llm._DOWN["big"] = 0                                       # once that while is over, the model is tried again
     calls.clear()
-    asyncio.run(models.chat("implement", "o", Run(), "s", "u"))
+    asyncio.run(models.chat("implement", Run(), "s", "u"))
     assert [c[0] for c in calls] == ["big", "big", "spare"]
     calls.clear()                                              # a backup that thinks until it runs out: the next backup
 
@@ -135,20 +135,20 @@ def test_a_model_that_stops_answering_hands_its_calls_to_a_backup(monkeypatch):
 
     monkeypatch.setattr(llm, "stream_chat", thinks)
     llm._DOWN.clear()
-    assert asyncio.run(models.chat("implement", "o", Run(), "s", "u", max_tokens=1000)) == "answer"
+    assert asyncio.run(models.chat("implement", Run(), "s", "u", max_tokens=1000)) == "answer"
     assert [c[0] for c in calls] == ["big", "big", "spare", "last"]
     assert calls[3][1] == 1000                                 # not the doubled allowance meant for the same model
 
 
 # --- new: what changed in the copy ------------------------------------------------------------------------------------
 
-def _cfg(budget=5.0):
+def _cfg():
     return {"providers": {"stub": {"base_url_env": "STUB_MODEL_URL", "key_env": "STUB_MODEL_KEY"}},
             "models": {"m": {"provider": "stub", "id": "stub-model", "in": 1.0, "out": 1.0}},
-            "routes": {"r": {"model": "m"}}, "limits": {"budget_usd": budget}}
+            "routes": {"r": {"model": "m"}}}
 
 
-def test_kill_switch_and_budget_stop_a_call_before_it_is_made(monkeypatch, tmp_path):
+def test_the_kill_switch_stops_a_call_before_it_is_made(monkeypatch, tmp_path):
     monkeypatch.setenv("STUB_MODEL_KEY", "k")
     monkeypatch.setenv("STUB_MODEL_URL", "http://unused")
 
@@ -156,9 +156,9 @@ def test_kill_switch_and_budget_stop_a_call_before_it_is_made(monkeypatch, tmp_p
         raise AssertionError("no model call may be made")
     monkeypatch.setattr(llm, "stream_chat", never)
     with pytest.raises(llm.Killed):
-        asyncio.run(llm.Models(_cfg(), killed=lambda: True).chat("r", "agent:outreach", Run(), "s", "u"))
-    with pytest.raises(llm.BudgetExceeded, match="agent:outreach"):
-        asyncio.run(llm.Models(_cfg(budget=1.0), killed=lambda: False, spent=lambda scope: 1.0).chat("r", "agent:outreach", Run(), "s", "u"))
+        asyncio.run(llm.Models(_cfg(), killed=lambda: True).chat("r", Run(), "s", "u"))
+    with pytest.raises(llm.Killed, match="owner: stop"):
+        asyncio.run(llm.Models(_cfg(), killed=lambda: "owner: stop").chat("r", Run(), "s", "u"))
     # the default kill switch is the file $OPAGENT_WORK/KILL
     monkeypatch.setenv("OPAGENT_WORK", str(tmp_path))
     models = llm.Models(_cfg())
@@ -213,8 +213,8 @@ def test_stub_model_answers_through_models_chat(monkeypatch, serve):
     monkeypatch.setenv("STUB_MODEL_URL", serve(stub_model.app) + "/v1")
     monkeypatch.setenv("STUB_MODEL_KEY", "stub")
     models, run = llm.Models(_cfg(), killed=lambda: False), Run("stub-model")
-    assert asyncio.run(models.chat("r", "test", run, "Answer with OK.", "hello")) == "OK"
-    assert asyncio.run(models.chat_json("r", "test", run, "Answer with JSON.", "hi")) == {"echo": "hi"}
+    assert asyncio.run(models.chat("r", run, "Answer with OK.", "hello")) == "OK"
+    assert asyncio.run(models.chat_json("r", run, "Answer with JSON.", "hi")) == {"echo": "hi"}
     assert len(run.calls) == 2 and run.cost_usd > 0           # metered: tokens times the configured price
 
 
@@ -258,9 +258,9 @@ def test_a_model_reported_down_with_a_400_hands_its_calls_to_a_backup(monkeypatc
     monkeypatch.setattr(llm, "_DOWN", {})
     cfg = {"providers": {"down": {"base_url": down, "key_env": "STUB_MODEL_KEY"}, "stub": {"base_url_env": "STUB_MODEL_URL", "key_env": "STUB_MODEL_KEY"}},
            "models": {"large": {"provider": "down", "id": "ultra", "backup": ["spare"]}, "spare": {"provider": "stub", "id": "super"}},
-           "routes": {"r": {"model": "large"}}, "limits": {"budget_usd": 5}}
+           "routes": {"r": {"model": "large"}}}
     run = Run("ultra")
-    assert asyncio.run(llm.Models(cfg, killed=lambda: False).chat("r", "test", run, "Answer with OK.", "hi")) == "OK"
+    assert asyncio.run(llm.Models(cfg, killed=lambda: False).chat("r", run, "Answer with OK.", "hi")) == "OK"
     assert len(hits) == 2 and "backup super" in run.model      # two misses on the downed model, then the backup answered
     # a plain bad request is still a refusal: no backup, no retry loop
     assert not llm.service_down('{"detail": "Unknown parameter: foo"}')

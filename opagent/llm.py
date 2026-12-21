@@ -1,14 +1,17 @@
-"""Model calls through any OpenAI-compatible endpoint: streamed, metered, with a backup chain, a budget and a kill switch.
+"""Model calls through any OpenAI-compatible endpoint: streamed, metered, with a backup chain, spend caps and a kill switch.
 
-From Week 2 (delivery-harness@e1e8859, harness/llm.py). Changed here, so it no longer needs Week 2's order store:
-- `Models(cfg, spent=..., killed=...)` takes two functions in place of the store: what a budget scope has spent, and
-  whether the kill switch is on (default: the file `$OPAGENT_WORK/KILL`, `var/KILL` if unset);
-- `chat(stage, scope, run, ...)` takes a budget scope (a string, such as an agent and a day) in place of an order, and
-  `run` is anything with `add(tokens_in, tokens_out, cost)`, `cost_usd` and `model`.
+From Week 2 (delivery-harness@e1e8859, harness/llm.py). Changed here:
+- no order store: `Models(cfg, killed=...)` takes the kill switch as a function (default: the file `$OPAGENT_WORK/KILL`,
+  `var/KILL` if unset). It may return a reason (the owner's kill) and is read before every attempt, so a retry loop
+  stops too.
+- a route is named by the agent record (`model.route`: large or small), not by a pipeline stage:
+  `chat(route, run, system, user, ...)`. `run` is the agent run's meter (`opagent.spend.AgentRun`). Before every
+  attempt, retries included, `run.reserve(worst_case)` refuses a call that could take spend past a cap (R12), and
+  `run.add(...)` records each answer with the model that gave it and its seconds. Week 2's single budget per scope is
+  gone; the caps come from the registry.
 - a 400 whose text says the model is down ("DEGRADED function cannot be invoked": NVIDIA's Nemotron 3 Ultra on
   2026-12-21, directly and through OpenRouter's free route) is a service failure, so the backup chain takes over;
-  Week 2 read every 400 as a bad request and gave up (`evidence/models/smoke-2026-12-21.txt`).
-`stage` is still the key in `cfg["routes"]`; T4 turns it into the agent record's route."""
+  Week 2 read every 400 as a bad request and gave up (`evidence/models/smoke-2026-12-21.txt`)."""
 from __future__ import annotations
 
 import asyncio
@@ -23,11 +26,22 @@ from .jsonx import parse_json
 
 
 class Meter(Protocol):
-    """What a model call is metered into (Week 2: a ledger row)."""
+    """What a model call is metered into: an agent run (Week 2: a ledger row). `reserve` and `release` are optional."""
     model: str
     cost_usd: float
 
-    def add(self, tokens_in: int, tokens_out: int, cost: float) -> None: ...
+    def add(self, tokens_in: int, tokens_out: int, cost: float, *, model: str = "", seconds: float = 0.0) -> None: ...
+
+    def reserve(self, worst_case_usd: float) -> object: ...     # raises BudgetExceeded if the call could pass a cap
+
+    def release(self, hold: object) -> None: ...
+
+
+def worst_case_usd(m: dict, system: str, user: str, max_tokens: int) -> float:
+    """The most one call to `m` can cost: the prompt at ~3 characters a token (English runs nearer 4, so this
+    over-counts) plus the whole answer allowance, at the model's listed prices."""
+    tokens_in = (len(system) + len(user)) // 3 + 16
+    return (tokens_in * float(m.get("in") or 0) + max_tokens * float(m.get("out") or 0)) / 1e6
 
 
 class Refused(Exception):
@@ -133,6 +147,18 @@ def choose(role: str, wanted: str, offered: list[str], prefer: dict, avoid: str 
     return rest[0] if rest else wanted
 
 
+def thinking_params(model: dict, on: bool | None) -> dict:
+    """A model's own settings for thinking on or off; {} when the route says nothing or the model has no switch."""
+    if on is None:
+        return {}
+    style = model.get("thinking")
+    if style == "template":
+        return {"chat_template_kwargs": {"enable_thinking": bool(on)}}
+    if style == "reasoning":
+        return {"reasoning": {"enabled": bool(on)}}
+    return {}
+
+
 class BudgetExceeded(Exception):
     pass
 
@@ -142,22 +168,23 @@ class Killed(Exception):
 
 
 class Models:
-    def __init__(self, cfg: dict, *, gateway: dict | None = None, spent: Callable[[str], float] | None = None,
-                 killed: Callable[[], bool] | None = None):
+    def __init__(self, cfg: dict, *, gateway: dict | None = None, killed: Callable[[], bool | str | None] | None = None):
+        """`killed()`: truthy stops every call; a string is the reason. Default: the file `$OPAGENT_WORK/KILL`."""
         self.cfg, self.gateway = cfg, gateway or {}
-        self.spent = spent or (lambda scope: 0.0)
         self.killed = killed or (lambda: os.path.exists(os.path.join(os.environ.get("OPAGENT_WORK", "var"), "KILL")))
         self.last_finish = ""              # how the last answer ended ("stop", "length", ...)
         self.last_model = ""               # the model that gave the last answer
-        self.edits_cut_off: set[str] = set()   # stages whose model ran out of tokens on an edit answer
 
     def route(self, stage: str) -> dict:
         return self.cfg["routes"][stage]
 
     def model(self, stage: str) -> dict | None:
-        """Resolved model for a stage: {id, base_url, key, in, out} or None when the stage uses no model."""
-        name = self.route(stage).get("model")
-        return self._resolve(name, self.route(stage).get("params")) if name else None
+        """Resolved model for a route: {id, base_url, key, in, out, params} or None when the route uses no model.
+        The route's `params` are for its own model only; its `thinking` switch reaches every backup too."""
+        route = self.route(stage)
+        name = route.get("model")
+        return self._resolve(name, {**thinking_params(self.cfg["models"][name], route.get("thinking")),
+                                    **(route.get("params") or {})}) if name else None
 
     def backups(self, stage: str) -> list[dict]:
         """The models a stage falls back to, in order, when its own stops answering (config `backup`). Not on a metered
@@ -165,12 +192,13 @@ class Models:
         name = self.route(stage).get("model")
         if not name or _gateway(self.gateway):
             return []
-        out = [self._resolve(b) for b in self.cfg["models"][name].get("backup") or []]
+        on = self.route(stage).get("thinking")
+        out = [self._resolve(b, thinking_params(self.cfg["models"][b], on)) for b in self.cfg["models"][name].get("backup") or []]
         return [b for b in out if b.get("provider") != "gateway" and b["id"] != self.cfg["models"][name]["id"]
                 and b.get("key")]                       # a backup whose key is not set is skipped, not tried and failed
 
     def _resolve(self, name: str, extra: dict | None = None) -> dict:
-        m = {k: v for k, v in self.cfg["models"][name].items() if k != "backup"}
+        m = {k: v for k, v in self.cfg["models"][name].items() if k not in ("backup", "thinking")}
         m["params"] = {**(m.get("params") or {}), **(extra or {})}
         gw = _gateway(self.gateway)
         if gw:                                   # the order offered a metered model service: use it, so cost is measured there
@@ -201,15 +229,18 @@ class Models:
             m.update(cat[m["id"]])
         return m
 
-    async def chat(self, stage: str, scope: str, run: Meter, system: str, user: str, *, max_tokens: int = 6000, temperature: float = 0.2,
+    def _stop_if_killed(self) -> None:
+        reason = self.killed()
+        if reason:
+            raise Killed(reason if isinstance(reason, str) else "kill switch is on")
+
+    async def chat(self, stage: str, run: Meter, system: str, user: str, *, max_tokens: int = 6000, temperature: float = 0.2,
                    avoid: frozenset[str] | set[str] = frozenset()) -> str:
-        """One answer from the stage's model, or a backup when it stops answering. `avoid`: model ids not to ask this
-        time unless no other is left (a builder whose last answer changed nothing)."""
-        if self.killed():
-            raise Killed("kill switch is on")
-        budget = float(self.cfg["limits"]["budget_usd"])
-        if self.spent(scope) + run.cost_usd >= budget:
-            raise BudgetExceeded(f"{scope} reached its budget of ${budget}")
+        """One answer from the route's model (`stage` is the route: the agent record's `model.route`), or a backup
+        when it stops answering. Before every attempt the kill switch is read and the run reserves the attempt's worst
+        case; either can stop the call before it is made. `avoid`: model ids not to ask this time unless no other is
+        left."""
+        self._stop_if_killed()
         chain = [self.model(stage)] + self.backups(stage)
         chain = [c for c in chain if c["id"] not in avoid] or chain
         at = next((i for i, c in enumerate(chain) if _DOWN.get(c["id"], 0) <= time.monotonic()), 0)   # skip a model seen down lately
@@ -220,12 +251,14 @@ class Models:
             if tries >= 4 and time.monotonic() > give_up:
                 break
             tries += 1
+            self._stop_if_killed()
+            hold = run.reserve(worst_case_usd(m, system, user, max_tokens)) if hasattr(run, "reserve") else None
             t0 = time.monotonic()
             try:
                 text, u, finish = await stream_chat(m, system, user, max_tokens, temperature)
                 tin, tout = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
                 cost = u.get("cost") if isinstance(u.get("cost"), (int, float)) else (tin * m.get("in", 0) + tout * m.get("out", 0)) / 1e6
-                run.add(tin, tout, float(cost))
+                run.add(tin, tout, float(cost), model=m["id"], seconds=round(time.monotonic() - t0, 3))
                 print(f"  model {stage} {m['id']}: {tin} in, {tout} out, {time.monotonic() - t0:.1f} s, {finish}", flush=True)
                 self.last_finish = finish
                 self.last_model = m["id"]
@@ -264,13 +297,16 @@ class Models:
                     print(f"  model {stage}: {chain[at - 1]['id']} is not answering; backup {m['id']} for the next {DOWN_FOR // 60} minutes", flush=True)
                     continue
                 await asyncio.sleep(min(2 ** attempt, 20))
-        raise RuntimeError(f"model call failed for stage {stage}: {last}")
+            finally:
+                if hold is not None:
+                    run.release(hold)
+        raise RuntimeError(f"model call failed for route {stage}: {last}")
 
-    async def chat_json(self, stage: str, scope: str, run: Meter, system: str, user: str, *, wrap: str | None = None, **kw) -> dict:
+    async def chat_json(self, stage: str, run: Meter, system: str, user: str, *, wrap: str | None = None, **kw) -> dict:
         """A JSON object from the model. A bare list is accepted as the value of `wrap` (models often drop the outer object)."""
         err = ""
         for _ in range(3):
-            text = await self.chat(stage, scope, run, system, user + err, **kw)
+            text = await self.chat(stage, run, system, user + err, **kw)
             try:
                 out = parse_json(text)
             except ValueError as e:
@@ -281,7 +317,7 @@ class Models:
             if isinstance(out, dict):
                 return out
             err = "\n\nYour last answer was not a JSON object. Answer with one JSON object as described."
-        raise RuntimeError(f"stage {stage}: model never returned a JSON object")
+        raise RuntimeError(f"route {stage}: model never returned a JSON object")
 
 
 def _gateway(gw: dict) -> dict | None:

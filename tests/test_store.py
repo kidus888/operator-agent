@@ -11,7 +11,7 @@ import yaml
 
 from opagent import registry
 from opagent.clock import VirtualClock
-from opagent.store import Store
+from opagent.store import MIGRATIONS, Store
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,7 +32,8 @@ def mirror_rows(store, name):
 
 def test_migrations_run_once(tmp_path):
     first = Store(tmp_path / "s.db")
-    assert first.all("SELECT version FROM migrations") == [{"version": 1}]
+    assert [r["version"] for r in first.all("SELECT version FROM migrations ORDER BY version")] == \
+        [v for v, _, _ in MIGRATIONS]
     first.close()
     again = Store(tmp_path / "s.db")
     assert again.migrate() == []

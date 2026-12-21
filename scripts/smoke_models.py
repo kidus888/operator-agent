@@ -29,14 +29,14 @@ class Run:
     def __init__(self):
         self.model, self.cost_usd, self.tokens = "", 0.0, (0, 0)
 
-    def add(self, tin, tout, cost):
+    def add(self, tin, tout, cost, *, model="", seconds=0.0):
         self.tokens, self.cost_usd = (tin, tout), self.cost_usd + cost
 
 
 async def one(models: llm.Models, route: str) -> None:
     run, t0 = Run(), time.monotonic()
     try:
-        text = await asyncio.wait_for(models.chat(route, "smoke", run, "Answer with OK and nothing else.", "Are you there?", max_tokens=400), 180)
+        text = await asyncio.wait_for(models.chat(route, run, "Answer with OK and nothing else.", "Are you there?", max_tokens=400), 180)
         print(f"{route:12} {models.last_model:45} {time.monotonic() - t0:6.1f} s  tokens {run.tokens}  reply {text.strip()[:40]!r}")
     except Exception as e:
         print(f"{route:12} FAILED after {time.monotonic() - t0:.1f} s: {type(e).__name__}: {str(e)[:160]}")

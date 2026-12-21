@@ -12,19 +12,24 @@ providers:
 
 models:   # USD per million tokens at published prices (Week 2, read 2026-12-14). NVIDIA's free API charges $0;
           # costs are what these tokens would cost at those prices.
-  large:    {provider: nvidia, id: "nvidia/nemotron-3-ultra-550b-a55b", in: 0.30, out: 1.20, backup: [super, ultra_paid, or_ultra, or_super, kimi]}
+  # `thinking`: how a model's thinking is switched on or off. template = NVIDIA's chat_template_kwargs.enable_thinking,
+  # reasoning = OpenRouter's reasoning.enabled. A route's `thinking` (below) reaches its model and every backup, each in
+  # its own spelling; a model without the key keeps its own setting.
+  large:    {provider: nvidia, id: "nvidia/nemotron-3-ultra-550b-a55b", in: 0.30, out: 1.20, thinking: template,
+             backup: [super, ultra_paid, or_ultra, or_super, kimi]}
   small:    {provider: nvidia, id: "poolside/laguna-xs-2.1", in: 0.06, out: 0.12}     # unofficial listing price
-  super:    {provider: nvidia, id: "nvidia/nemotron-3.5-super-vl-120b-a12b", in: 3.0, out: 15.0,
-             params: {chat_template_kwargs: {enable_thinking: false}}}
+  super:    {provider: nvidia, id: "nvidia/nemotron-3.5-super-vl-120b-a12b", in: 3.0, out: 15.0, thinking: template}
   kimi:     {provider: nvidia, id: "moonshotai/kimi-k3.1-pro", in: 3.0, out: 15.0, params: {reasoning_effort: low}}
-  ultra_paid: {provider: openrouter_paid, id: "nvidia/nemotron-3-ultra-550b-a55b:nitro", in: 0.30, out: 1.20, params: {reasoning: {enabled: false}}}
-  or_ultra: {provider: openrouter, id: "nvidia/nemotron-3-ultra-550b-a55b:free", in: 0.30, out: 1.20, params: {reasoning: {enabled: false}}}
-  or_super: {provider: openrouter, id: "nvidia/nemotron-3.5-super-vl:free", in: 3.0, out: 15.0, params: {reasoning: {enabled: false}}}
+  ultra_paid: {provider: openrouter_paid, id: "nvidia/nemotron-3-ultra-550b-a55b:nitro", in: 0.30, out: 1.20, thinking: reasoning}
+  or_ultra: {provider: openrouter, id: "nvidia/nemotron-3-ultra-550b-a55b:free", in: 0.30, out: 1.20, thinking: reasoning}
+  or_super: {provider: openrouter, id: "nvidia/nemotron-3.5-super-vl:free", in: 3.0, out: 15.0, thinking: reasoning}
 
-routes:
-  large: {model: large, params: {chat_template_kwargs: {enable_thinking: false}}}
-                          # writing to prospects, answering them, the lead's plan and report. Thinking off is NOT measured
-                          # yet for sales messages: T4 compares it on 10 drafts (Week 2 measured it only on fix rounds)
+routes:   # agent records name one in `model.route`
+  large: {model: large, thinking: true}         # writing to prospects and answering them; the lead's plan and report.
+                          # Thinking on: measured 2026-12-21 on 10 first-message drafts (notes/routing.md). Give agents
+                          # on this route max_tokens_step 8000: 2 of 10 drafts spent 4000 tokens thinking and said nothing.
+  large_fast: {model: large, thinking: false}   # only where an answer has a short deadline: 7 s, not 42 s, but blander
+                          # drafts that need the code's draft checks and a regeneration (notes/routing.md)
   small: {model: small}   # reading replies (intent, injection), the market's personas, fact gating
 
 gateway_prefer:
@@ -32,5 +37,4 @@ gateway_prefer:
   small: [laguna, claude-haiku, gpt-5-mini, mini, flash, nano, small]
 gateway_default_price: {in: 3.0, out: 15.0}
 
-limits:
-  budget_usd: 3.0   # per budget scope; R12's per-agent and per-day caps come from the registry (T4)
+# Spend caps are not here: they come from the registry (R12's daily total, each agent record's caps): opagent/spend.py.
