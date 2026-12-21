@@ -1,0 +1,36 @@
+# Which model serves each route, and what it falls back to. Copied from Week 2's config/routes.yaml (delivery-harness
+# @e1e8859), where every choice below was measured; the reasons are kept there. Week 3 has two routes: agent records
+# name one in `model.route` (T4).
+providers:
+  nvidia:  {base_url: "https://integrate.api.nvidia.com/v1", key_env: NVIDIA_API_KEY}
+  openrouter: {base_url: "https://openrouter.ai/api/v1", key_env: OPENROUTER_API_KEY}
+  openrouter_paid: {base_url: "https://openrouter.ai/api/v1", key_env: OPENROUTER_PAID_API_KEY}   # an account with credit
+  # A metered model service Sim Hours may offer (its environment, or a model_gateway it sends).
+  gateway: {base_url_env: SIMHOURS_MODEL_OPENAI_BASE_URL, key_env: SIMHOURS_MODEL_API_KEY}
+  # Tests only: the scripted model in tests/stub_model.py.
+  stub: {base_url_env: STUB_MODEL_URL, key_env: STUB_MODEL_KEY}
+
+models:   # USD per million tokens at published prices (Week 2, read 2026-12-14). NVIDIA's free API charges $0;
+          # costs are what these tokens would cost at those prices.
+  large:    {provider: nvidia, id: "nvidia/nemotron-3-ultra-550b-a55b", in: 0.30, out: 1.20, backup: [super, ultra_paid, or_ultra, or_super, kimi]}
+  small:    {provider: nvidia, id: "poolside/laguna-xs-2.1", in: 0.06, out: 0.12}     # unofficial listing price
+  super:    {provider: nvidia, id: "nvidia/nemotron-3.5-super-vl-120b-a12b", in: 3.0, out: 15.0,
+             params: {chat_template_kwargs: {enable_thinking: false}}}
+  kimi:     {provider: nvidia, id: "moonshotai/kimi-k3.1-pro", in: 3.0, out: 15.0, params: {reasoning_effort: low}}
+  ultra_paid: {provider: openrouter_paid, id: "nvidia/nemotron-3-ultra-550b-a55b:nitro", in: 0.30, out: 1.20, params: {reasoning: {enabled: false}}}
+  or_ultra: {provider: openrouter, id: "nvidia/nemotron-3-ultra-550b-a55b:free", in: 0.30, out: 1.20, params: {reasoning: {enabled: false}}}
+  or_super: {provider: openrouter, id: "nvidia/nemotron-3.5-super-vl:free", in: 3.0, out: 15.0, params: {reasoning: {enabled: false}}}
+
+routes:
+  large: {model: large, params: {chat_template_kwargs: {enable_thinking: false}}}
+                          # writing to prospects, answering them, the lead's plan and report. Thinking off is NOT measured
+                          # yet for sales messages: T4 compares it on 10 drafts (Week 2 measured it only on fix rounds)
+  small: {model: small}   # reading replies (intent, injection), the market's personas, fact gating
+
+gateway_prefer:
+  large: [nemotron-3-ultra, claude-sonnet, gpt-5.5, gpt-5, claude-opus, qwen3-coder, kimi, glm, deepseek]
+  small: [laguna, claude-haiku, gpt-5-mini, mini, flash, nano, small]
+gateway_default_price: {in: 3.0, out: 15.0}
+
+limits:
+  budget_usd: 3.0   # per budget scope; R12's per-agent and per-day caps come from the registry (T4)

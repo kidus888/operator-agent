@@ -1,0 +1,27 @@
+[project]
+name = "trp2-operator-agent"
+version = "0.1.0"
+description = "An operator agent that sells the products its owner registers (TRP2 Week 3)"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx2>=2.18.1",
+    "jsonschema>=4.26.0",
+    "mcp>=2.3.0",
+    "pyyaml>=6.0.4",
+    "starlette>=1.10.0",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"

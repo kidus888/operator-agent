@@ -1,0 +1,7 @@
+# course materials, kept local
+docs/spec/
+.env
+var/
+__pycache__/
+.venv/
+.pytest_cache/

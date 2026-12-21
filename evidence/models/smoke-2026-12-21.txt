@@ -1,0 +1,29 @@
+# scripts/smoke_models.py --backups, 2026-12-21 11:50 UTC, during T0 setup; one tiny call per route and per backup
+  model large nvidia/nemotron-3-ultra-550b-a55b: attempt 1 failed after 0.4 s: model http 400 (model down): {"status":400,"title":"Bad Request","detail":"Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invok
+  model large nvidia/nemotron-3-ultra-550b-a55b: attempt 2 failed after 0.4 s: model http 400 (model down): {"status":400,"title":"Bad Request","detail":"Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invok
+  model large: nvidia/nemotron-3-ultra-550b-a55b is not answering; backup nvidia/nemotron-3.5-super-vl-120b-a12b for the next 15 minutes
+  model large nvidia/nemotron-3.5-super-vl-120b-a12b: 27 in, 2 out, 0.8 s, stop
+large        nvidia/nemotron-3.5-super-vl-120b-a12b           2.6 s  tokens (27, 2)  reply 'OK'
+  model small poolside/laguna-xs-2.1: 26 in, 2 out, 2.8 s, stop
+small        poolside/laguna-xs-2.1                           2.8 s  tokens (26, 2)  reply 'OK'
+  model backup:super nvidia/nemotron-3.5-super-vl-120b-a12b: 27 in, 2 out, 0.8 s, stop
+backup:super nvidia/nemotron-3.5-super-vl-120b-a12b           0.8 s  tokens (27, 2)  reply 'OK'
+  model backup:ultra_paid nvidia/nemotron-3-ultra-550b-a55b:nitro: 27 in, 2 out, 1.4 s, stop
+backup:ultra_paid nvidia/nemotron-3-ultra-550b-a55b:nitro          1.4 s  tokens (27, 2)  reply 'OK'
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 1 failed after 1.3 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 2 failed after 0.5 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 3 failed after 0.5 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 4 failed after 0.3 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 5 failed after 0.5 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 6 failed after 0.5 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 7 failed after 0.6 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 8 failed after 0.3 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 9 failed after 0.7 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 10 failed after 0.6 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 11 failed after 0.2 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 12 failed after 0.6 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+  model backup:or_ultra nvidia/nemotron-3-ultra-550b-a55b:free: attempt 13 failed after 0.4 s: model http 400 (model down): {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"
+backup:or_ultra FAILED after 180.0 s: TimeoutError: 
+  model backup:or_super nvidia/nemotron-3.5-super-vl:free: 27 in, 2 out, 0.8 s, stop
+backup:or_super nvidia/nemotron-3.5-super-vl:free                0.8 s  tokens (27, 2)  reply 'OK'
+backup:kimi  FAILED after 180.1 s: TimeoutError: 
