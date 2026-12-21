@@ -1,4 +1,4 @@
-"""The registry's seed: owner and product entries as YAML files, each checked against its JSON schema.
+"""The registry's seed: owner, product and agent entries as YAML files, each checked against its JSON schema.
 
 An entry that fails its schema, or the cross-checks below, is never read by an agent (plan A2, T2). T3 adds the
 versioned store that is the source of truth at run time; these files are its seed and its export.
@@ -7,7 +7,13 @@ Cross-checks a schema cannot express:
 - a product's owner exists;
 - claim, limit, objection and rule ids are unique within their entry;
 - an objection cites only claims and limits its own product has;
-- a pilot's maximum equals its price per unit times its units (no figure in the offer that the others do not imply).
+- a pilot's maximum equals its price per unit times its units (no figure in the offer that the others do not imply);
+- an agent extends an abstract base that exists, without a cycle; once resolved, a runnable agent has everything the
+  executor needs, its instructions and skills exist, its route is in config/models.yaml, its context recipe passes
+  `context.check_recipe` against its memory scopes, and write_memory writes only scopes the record may write.
+
+Agents inherit (`resolve`): a child changes only what differs. Tools merge by name, `model` by key; `exclude`, `evals`
+and `skills` are the union of the base's and the child's, so a base's exclusion or eval can never be dropped.
 
 At run time the store holds every version of every entry (`seed_store`, `change`, `rollback`): a change is validated
 together with every other current entry and appended as the next version, the old one marked `replaced_by`; nothing is
@@ -29,13 +35,16 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parent.parent / "registry"
-KINDS = {"owners": "owner", "products": "product"}      # folder -> schema; agents join in T8
+KINDS = {"owners": "owner", "products": "product", "agents": "agent"}      # folder -> schema
+RUNNABLE = ("role", "instructions", "model", "tools", "context_recipe", "memory", "triggers")
+MODEL_KEYS = ("route", "max_tokens_step", "cost_cap_day_usd", "max_turns")
 
 
 @dataclass
 class Seed:
     owners: dict[str, dict] = field(default_factory=dict)
     products: dict[str, dict] = field(default_factory=dict)
+    agents: dict[str, dict] = field(default_factory=dict)
     files: dict[tuple[str, str], Path] = field(default_factory=dict)   # (kind, id) -> file
 
     def live_products(self) -> list[dict]:
@@ -93,6 +102,79 @@ def problems(seed: Seed, root: Path = ROOT) -> list[str]:
         if pilot and abs(pilot["price_per_unit"] * pilot["max_units"] - pilot["max_total"]) > 1e-9:
             out.append(f"{name}: pilot max_total {pilot['max_total']} is not price_per_unit x max_units "
                        f"({pilot['price_per_unit']} x {pilot['max_units']})")
+    out += _agent_problems(seed.agents, root)
+    return out
+
+
+def resolve(agents: dict[str, dict], key: str, _chain: tuple[str, ...] = ()) -> dict:
+    """An agent with everything it inherits. `base_versions` records the version of each base it came through."""
+    if key not in agents:
+        raise RegistryError([f"no agent entry {key!r}"])
+    if key in _chain:
+        raise RegistryError([f"agent {key}: extends itself through {' -> '.join(_chain + (key,))}"])
+    body = agents[key]
+    if not body.get("extends"):
+        out = copy.deepcopy(body)
+        out["base_versions"] = {}
+        out["abstract"] = bool(body.get("abstract"))
+        return out
+    base = resolve(agents, body["extends"], _chain + (key,))
+    out = copy.deepcopy(base)
+    out["base_versions"] = {**base["base_versions"], base["id"]: base["version"]}
+    for k, v in body.items():
+        if k == "tools":
+            tools = {t["name"]: t for t in base.get("tools", [])}
+            tools.update({t["name"]: copy.deepcopy(t) for t in v})
+            out["tools"] = list(tools.values())
+        elif k == "model":
+            out["model"] = {**base.get("model", {}), **v}
+        elif k == "context_recipe":
+            out["context_recipe"] = {
+                "sections": copy.deepcopy(v.get("sections") or base.get("context_recipe", {}).get("sections", [])),
+                "exclude": list(dict.fromkeys(base.get("context_recipe", {}).get("exclude", []) + v.get("exclude", [])))}
+        elif k in ("evals", "skills"):
+            out[k] = list(dict.fromkeys(base.get(k, []) + v))
+        else:
+            out[k] = copy.deepcopy(v)
+    out["abstract"] = bool(body.get("abstract"))
+    return out
+
+
+def _agent_problems(agents: dict[str, dict], root: Path) -> list[str]:
+    from .context import check_recipe            # context reads the registry; import here to avoid a cycle
+    out: list[str] = []
+    repo = ROOT.parent              # prompts, skills and the model routes are the code's, wherever the registry is read from
+    routes = set((yaml.safe_load((repo / "config" / "models.yaml").read_text()) or {}).get("routes", {}))
+    for key, a in agents.items():
+        name = f"{key}.yaml"
+        if a.get("extends") and a["extends"] not in agents:
+            out.append(f"{name}: extends {a['extends']!r}, which has no agent entry")
+            continue
+        if a.get("extends") and not agents[a["extends"]].get("abstract"):
+            out.append(f"{name}: extends {a['extends']!r}, which is not abstract (only a base may be extended)")
+        try:
+            r = resolve(agents, key)
+        except RegistryError as e:
+            out += [f"{name}: {p}" for p in e.problems]
+            continue
+        out += _dupes(f"{name} tools", [t["name"] for t in r.get("tools", [])])
+        if r["abstract"]:
+            continue
+        missing = [f for f in RUNNABLE if f not in r] + [f"model.{f}" for f in MODEL_KEYS if f not in r.get("model", {})]
+        if missing:
+            out.append(f"{name}: a runnable agent needs {', '.join(missing)} (its own or a base's)")
+            continue
+        if not (repo / r["instructions"]).is_file():
+            out.append(f"{name}: instructions {r['instructions']} does not exist")
+        for sk in r.get("skills", []):
+            if not (repo / "skills" / f"{sk}.md").is_file():
+                out.append(f"{name}: skill {sk} has no file skills/{sk}.md")
+        if r["model"]["route"] not in routes:
+            out.append(f"{name}: route {r['model']['route']!r} is not in config/models.yaml ({sorted(routes)})")
+        out += [f"{name}: {p}" for p in check_recipe(r["context_recipe"], r["memory"])]
+        for t in r["tools"]:
+            if t["name"] == "write_memory" and not set(t.get("scopes", [])) <= set(r["memory"]["writes"]):
+                out.append(f"{name}: write_memory scopes {t.get('scopes')} go beyond memory.writes {r['memory']['writes']}")
     return out
 
 
@@ -140,6 +222,11 @@ def digest(body: dict) -> str:
 def current(store, kind: str, key: str) -> dict | None:
     row = store.one("SELECT body FROM registry WHERE kind=? AND id=? AND replaced_by IS NULL", kind, key)
     return json.loads(row["body"]) if row else None
+
+
+def agent(store, key: str) -> dict:
+    """An agent's current version with everything it inherits, as the executor runs it."""
+    return resolve(current_all(store, "agent"), key)
 
 
 def current_all(store, kind: str) -> dict[str, dict]:
@@ -226,7 +313,7 @@ def rollback(store, kind: str, key: str, to_version: int, *, by: str, why: str, 
 
 
 def export(store, root: Path) -> list[Path]:
-    """Write the current version of every entry to `root/<owners|products>/<id>.yaml`."""
+    """Write the current version of every entry to `root/<owners|products|agents>/<id>.yaml`."""
     out = []
     for folder, kind in KINDS.items():
         (root / folder).mkdir(parents=True, exist_ok=True)

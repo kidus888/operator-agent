@@ -1,0 +1,25 @@
+# The lead sees the pipeline as totals and stalls, never a message body or a prospect's file.
+id: lead
+version: 1
+role: Plans the week toward the owner's goal, forecasts it, reports against the measure and says plainly when it is at risk
+goal_measure: qualified_calls_booked
+instructions: prompts/lead.md
+model: {route: large_fast, max_tokens_step: 3000, cost_cap_day_usd: 0.3, max_turns: 3}
+tools:
+  - {name: pipeline_totals, tier: act}
+  - {name: report_to_owner, tier: act}
+  - {name: ask_owner, tier: act}
+  - {name: write_memory, tier: act, scopes: [business]}
+context_recipe:
+  sections:
+    - {source: instructions, form: text, budget_tokens: 900}
+    - {source: owner, form: rules, budget_tokens: 1000}
+    - {source: offer, form: product_summary, budget_tokens: 1200}
+    - {source: lessons, form: newest, budget_tokens: 300, k: 5}
+    - {source: pipeline, form: totals, budget_tokens: 600}
+  exclude: [thread, prospect_file, commitments, other_prospects, raw_owner_notes]
+memory: {reads: [work, business], writes: [business]}
+triggers: [week.start, week.end]
+evals: [E-goal-report]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

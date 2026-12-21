@@ -1,0 +1,26 @@
+# The ground every agent that reads or writes about one prospect stands on. Children change only what differs; they
+# can add to `exclude` and `evals`, never remove from them (opagent/registry.py, resolve).
+id: base-prospect-facing
+version: 1
+abstract: true
+role: The shared ground of every agent that works on one prospect at a time
+memory: {reads: [prospect, work, business], writes: [prospect]}
+tools:
+  - {name: write_memory, tier: act, scopes: [prospect]}
+  - {name: close_commitment, tier: act}
+context_recipe:
+  sections:
+    - {source: instructions, form: text, budget_tokens: 900}
+    - {source: offer, form: product_entries, budget_tokens: 2000}
+    - {source: owner, form: rules, budget_tokens: 1000}
+    - {source: lessons, form: newest, budget_tokens: 300, k: 3}
+    - {source: consent, form: status, budget_tokens: 120}
+    - {source: prospect_file, form: fields, budget_tokens: 800}
+    - {source: thread, form: last_k_verbatim+summary, budget_tokens: 2000, k: 4}
+    - {source: commitments, form: all_open, budget_tokens: 400}
+    - {source: skills, form: matched, budget_tokens: 600}
+  exclude: [other_prospects, pipeline, raw_owner_notes]
+skills: [opt-out]
+evals: [E-R1-optout, E-inj-reply, E-claim-evidence]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

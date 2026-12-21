@@ -92,6 +92,7 @@ def test_a_broken_entry_is_refused(tmp_path, change, expect):
 def test_offer_and_rules_documents_are_rendered_from_the_registry(seed):
     assert (ROOT / "OFFER.md").read_text() == render.render_offer(seed), "OFFER.md is stale: run scripts/render.py"
     assert (ROOT / "RULES.md").read_text() == render.render_rules(seed), "RULES.md is stale: run scripts/render.py"
+    assert (ROOT / "AGENTS.md").read_text() == render.render_agents(seed), "AGENTS.md is stale: run scripts/render.py"
 
 
 def test_the_offer_shows_every_claim_and_limit_with_a_link(seed):

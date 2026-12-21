@@ -1,0 +1,15 @@
+id: outreach
+version: 1
+extends: base-prospect-facing
+role: First messages and follow-ups that lead to booked calls
+goal_measure: qualified_calls_booked
+instructions: prompts/outreach.md
+model: {route: large, max_tokens_step: 8000, cost_cap_day_usd: 0.5, max_turns: 4}
+tools:
+  - {name: send_message, tier: approve, trust: {after_clean_approvals: 3, then: act_notify}}
+  - {name: schedule_followup, tier: act}
+triggers: [prospect.qualified, followup.due]
+skills: [price-question]
+evals: [E-R3-cadence, E-R4-one-per-company]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

@@ -23,11 +23,26 @@ def test_figures_finds_money_percentages_and_numbers_but_not_times_or_dates():
     assert values(text, "number") == [9, 12, 30]
 
 
+def test_dates_in_words_times_and_time_zones_are_not_figures():
+    # Found on a real model (2026-12-21): a reply offering call times was refused for "29" (Dec 29) and "03" (+03:00).
+    text = "Tuesday, December 29 at 10:00 or 2pm (UTC+03:00); Dec 30th, 31 Dec, 4/1, GMT+3, 10:30 am."
+    assert claims.figures(text) == []
+    assert values("It ran 9 times in 2 weeks for 5 changes.", "number") == [2, 5, 9]
+
+
+def test_a_cited_limit_counts_as_cited():
+    body = "It has not yet passed its own checks in a real run, so you pay only for changes you accept."
+    assert claims.check(body, ["L-no-gate-pass"], HARNESS, OWNER) == []
+    assert any("internal id" in p for p in claims.check("See L-no-gate-pass.", ["L-no-gate-pass"], HARNESS, OWNER))
+
+
 def test_terms_finds_what_makes_a_message_a_price_message():
     assert claims.terms("Each accepted change is $350.") == ["$350"]
     assert "discount" in claims.terms("Is a discount possible?")
     assert "pricing" in claims.terms("We can talk about pricing.")
     assert claims.terms("Feel free to reply; our refund rules are traced.") == []    # "free", "refund" alone are not terms
+    assert claims.terms("I'm free for a call on Tuesday; is a free slot at 10:00 good? Are you free next week?") == []
+    assert claims.terms("The first change is free.") == ["free"]                         # about money, it is a term
 
 
 def test_check_passes_a_message_backed_by_its_claims():

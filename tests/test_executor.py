@@ -1,0 +1,396 @@
+"""T8: the executor, the dispatcher and the outbox, end to end on the local sandbox with the scripted model.
+
+Done when (plan, T8): one prospect goes from new to a booked call. Also: each agent sees only its own tools, the model
+never chooses an address or a price, approvals are the owner's records and are checked again when they come back, a
+run stops at the kill switch, and the trace never holds a message's text."""
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+import scripted_agents
+from opagent import registry
+from opagent.clock import VirtualClock, in_windows, offset, parse
+from opagent.dispatch import Dispatcher
+from opagent.executor import Executor
+from opagent.inbox import Inbox
+from opagent.memory import Memory
+from opagent.outbox import Outbox
+from opagent.people import People
+from opagent.services.channels import local_ports
+from opagent.services.local import LocalWorld
+from opagent.spend import Spend
+from opagent.store import Store
+
+SEED = registry.load()
+OWNER = SEED.owners["developer"]
+DANA = "dana@quillfern.example"
+
+
+class System:
+    """Everything wired together on a temporary folder, as the CLI will wire it (T12)."""
+
+    def __init__(self, tmp: Path, models, *, factory_url=None, factory_secret="", mode="team"):
+        self.store = Store(tmp / "state.db")
+        registry.seed_store(self.store)
+        self.clock = VirtualClock(self.store, start="2026-12-28T06:00:00Z")          # Monday 09:00 at +03:00
+        self.world = LocalWorld(tmp / "world.db", self.clock, OWNER)
+        self.ports = local_ports(self.world, factory_url=factory_url, factory_secret=factory_secret, run_id="test")
+        self.memory, self.people = Memory(self.store, self.clock, OWNER), People(self.store, self.clock)
+        self.spend = Spend(self.store, self.clock, OWNER)
+        self.outbox = Outbox(self.store, self.clock, people=self.people, memory=self.memory, owner_id="developer",
+                             spend=self.spend)
+        self.trace_dir = tmp / "traces"
+        self.executor = Executor(self.store, self.clock, owner_id="developer", models=models, spend=self.spend,
+                                 memory=self.memory, people=self.people, outbox=self.outbox, ports=self.ports,
+                                 trace_dir=self.trace_dir)
+        self.inbox = Inbox(self.store, self.clock, people=self.people, memory=self.memory, spend=self.spend,
+                           executor=self.executor)
+        self.dispatch = Dispatcher(self.store, self.clock, executor=self.executor, inbox=self.inbox, outbox=self.outbox,
+                                   people=self.people, memory=self.memory, mode=mode)
+        self.world.add_company("quillfern", "Quillfern Analytics", sector="analytics", stack="Python (Django)",
+                               notes="refund-approval service with a backlog of rule changes")
+        self.world.add_person("p-dana", "quillfern", "Dana Reyes", DANA, role="engineering lead")
+
+    def go(self, coro):
+        return asyncio.run(coro)
+
+    def quiet(self):
+        return self.go(self.dispatch.until_quiet(self.ports))
+
+    def approvals(self):
+        return self.world.db.all("SELECT * FROM approvals ORDER BY at")
+
+    def trace(self):
+        path = self.trace_dir / "steps.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.fixture
+def system(tmp_path, fake_models):
+    models, seen = fake_models(scripted_agents.answer)
+    s = System(tmp_path, models)
+    s.seen = seen
+    return s
+
+
+def test_one_prospect_goes_from_new_to_a_booked_call(system):
+    s = system
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.quiet()
+    dana = s.people.get("p-dana")
+    assert (dana["stage"], dana["fit_score"], dana["product"]) == ("qualified", 0.8, "delivery-harness")
+    [request] = s.approvals()                          # the first message waits for the owner (R7: no trust yet)
+    assert request["kind"] == "new_message_template" and request["status"] == "pending"
+    assert s.world.sent() == []
+
+    s.world.decide(request["key"], "approved")
+    s.quiet()
+    [first] = s.world.sent(DANA)
+    assert first["body"].endswith("Sales assistant to the developer of the delivery harness")
+    assert first["body"].startswith("Hi Dana,")
+    dana = s.people.get("p-dana")
+    assert (dana["stage"], dana["first_messages"], dana["thread"]) == ("contacted", 1, first["thread"])
+    assert s.store.one("SELECT state FROM timers WHERE kind='followup.due'")["state"] == "pending"
+
+    s.clock.advance(hours=4)
+    s.world.receive(DANA, "Re: Your rule-change backlog", "Thanks, this is timely. Yes, a call would help.",
+                    thread=first["thread"])
+    s.quiet()
+    [booking] = s.world.db.all("SELECT * FROM bookings")
+    start = parse(booking["start"])
+    av = OWNER["availability"]
+    assert in_windows(start, av["windows"], av["utc_offset"]) and booking["attendee"] == DANA
+    dana = s.people.get("p-dana")
+    assert (dana["stage"], dana["calls_booked"]) == ("call_booked", 1)
+    assert s.store.one("SELECT state FROM timers WHERE kind='followup.due'")["state"] == "cancelled"   # she replied
+    assert [n["text"] for n in s.world.notes_to_owner()] == [                         # R9: booked and told
+        f"Call booked: Dana Reyes (quillfern), {start.astimezone(offset('+03:00')):%a %Y-%m-%d %H:%M} your time, 30 minutes."]
+    assert {r["stage"] for r in s.world.db.all("SELECT stage FROM pipeline")} == {"call_booked"}
+    assert len(s.approvals()) == 2                    # the confirmation reply waits for the owner, like any new template
+
+    runs = s.store.all("SELECT agent, state FROM runs ORDER BY started_at")
+    assert [r["agent"] for r in runs] == ["research", "outreach", "conversation"]
+    assert all(r["state"] == "done" for r in runs)
+    turns = [r for r in s.trace() if r["outcome"] == "turn"]
+    assert all(r["context_manifest"] for r in turns) and {r["agent"] for r in turns} == \
+        {"research@1", "outreach@1", "conversation@1"}
+    assert "timely" not in (s.trace_dir / "steps.jsonl").read_text()             # no message text in the trace
+    assert "Your team keeps a backlog" not in (s.trace_dir / "steps.jsonl").read_text()
+
+
+def test_each_agent_has_only_its_own_tools(system):
+    s = system
+    s.people.add("p-dana", company="quillfern", name="Dana Reyes", address=DANA,
+                 source={"kind": "directory", "event": "directory:p-dana"})
+    s.store.execute("INSERT INTO runs (run_id, agent, agent_version, subject, trigger, state, turn, checkpoint, "
+                    "started_at, updated_at) VALUES ('r1', 'research', 1, 'p-dana', '{}', 'done', 0, '{}', '', '')")
+    record = registry.agent(s.store, "research")
+    result = s.go(s.executor._handle({"tool": "send_message", "args": {
+        "message_kind": "first", "subject": "Hi", "body": "Hello", "claims": [], "product": "delivery-harness",
+        "template": "t"}}, record, "p-dana", {"kind": "prospect.new"}, "r1", s.executor.tracer("r1"), None, []))
+    assert result["outcome"] == "refused" and "research has no tool send_message" in result["reasons"][0]
+
+
+def test_the_model_cannot_choose_an_address_or_a_price(system):
+    s = system
+    s.people.add("p-dana", company="quillfern", name="Dana Reyes", address=DANA,
+                 source={"kind": "directory", "event": "directory:p-dana"})
+    s.people.update("p-dana", stage="pilot_agreed", product="delivery-harness")
+    conv, pilot = registry.agent(s.store, "conversation"), registry.agent(s.store, "pilot")
+    run = lambda rec, a: s.go(s.executor._handle(a, rec, "p-dana", {"kind": "x"}, "r1", s.executor.tracer("r1"),  # noqa: E731
+                                                 None, []))
+    to_other = run(conv, {"tool": "send_message", "args": {
+        "message_kind": "reply", "subject": "Hi", "body": "x", "claims": [], "product": "delivery-harness",
+        "template": "t", "to": "ceo@quillfern.example"}})
+    assert to_other["outcome"] == "refused" and "'to' was unexpected" in to_other["reasons"][0]
+    priced = run(pilot, {"tool": "order_pilot", "args": {"product": "delivery-harness", "units": 3,
+                                                         "request_text": "x", "price_per_unit": 10}})
+    assert priced["outcome"] == "refused" and "price_per_unit" in priced["reasons"][0]
+    order = run(pilot, {"tool": "order_pilot", "args": {"product": "delivery-harness", "units": 3, "request_text": "x"}})
+    assert order["outcome"] == "waiting_for_owner"
+    row = s.outbox.get(order["result"]["key"])
+    assert row["payload"]["action"]["order"]["price_per_unit"] == 350 and row["payload"]["order_id"] == \
+        "pilot-quillfern-v1"
+
+
+def test_an_approval_is_checked_again_when_it_comes_back(system):
+    s = system
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.quiet()
+    [request] = s.approvals()
+    s.memory.opt_out("p-dana", DANA, source_id="m-x", by="test")       # she opted out while it waited
+    s.people.update("p-dana", stage="opted_out")
+    s.world.decide(request["key"], "approved")
+    s.quiet()
+    assert s.world.sent() == []
+    assert s.store.one("SELECT state FROM outbox WHERE key='send:p-dana:first'")["state"] == "refused"
+
+
+def test_an_edited_approval_sends_the_owners_words_and_a_stand_in_cannot_approve_a_price(system):
+    s = system
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.quiet()
+    [request] = s.approvals()
+    body = json.loads(request["payload"])["body"].replace("Would a 30-minute call", "Would a short call")
+    s.world.decide(request["key"], "edited", edited={"body": body})
+    s.quiet()
+    [sent] = s.world.sent(DANA)
+    assert "Would a short call" in sent["body"]
+    assert s.store.one("SELECT decision FROM approvals_log")["decision"] == "edited"     # not a clean approval (R7)
+
+    rec = registry.agent(s.store, "conversation")
+    s.people.update("p-dana", last_inbound_at="2026-12-28T07:00:00Z")
+    priced = s.go(s.executor._handle({"tool": "send_message", "args": {
+        "message_kind": "reply", "subject": "Re: price", "body": "The price is $350 per accepted change.\n\n"
+        "Sales assistant to the developer of the delivery harness", "claims": [], "product": "delivery-harness",
+        "template": "price-v1"}}, rec, "p-dana", {"kind": "reply.received"}, "r9", s.executor.tracer("r9"), None, []))
+    assert priced["outcome"] == "waiting_for_owner" and priced["result"]["needs"] == "price_or_discount_message"
+    s.quiet()
+    key = [a for a in s.approvals() if a["kind"] == "price_or_discount_message"][0]["key"]
+    s.world.decide(key, "approved", by="stand_in")
+    s.quiet()
+    assert len(s.world.sent(DANA)) == 1                 # the stand-in may not approve a price (owner entry)
+    assert s.store.one("SELECT state FROM outbox WHERE action_key=?", key)["state"] == "waiting"
+
+
+def test_the_kill_switch_stops_a_run_before_the_model_is_asked(system):
+    s = system
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.spend.kill(by="owner", why="pause")
+    result = s.go(s.executor.run("research", "p-dana", {"kind": "prospect.new", "key": "new:p-dana"}))
+    assert result["state"] == "stopped" and s.seen == []
+
+
+def test_a_held_lease_makes_the_run_wait(system):
+    s = system
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.executor._lease("p-dana", "someone-else", "conversation")
+    s.quiet()
+    assert s.store.one("SELECT state FROM events WHERE key='new:p-dana'")["state"] == "pending"
+    s.executor._release("p-dana", "someone-else")
+    s.quiet()
+    assert s.store.one("SELECT state FROM events WHERE key='new:p-dana'")["state"] == "done"
+
+
+def test_a_run_resumes_from_its_checkpoint(system):
+    s = system
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.people.update("p-dana", stage="qualified", fit_score=0.8, fit_reasons=["x"], product="delivery-harness")
+    cp = {"turn": 1, "turns": [{"note": "already wrote", "results": [{"tool": "send_message", "outcome": "queued"}]}]}
+    s.store.execute("INSERT INTO runs (run_id, agent, agent_version, subject, trigger, state, turn, checkpoint, "
+                    "started_at, updated_at) VALUES ('r-resume', 'outreach', 1, 'p-dana', '{}', 'running', 1, ?, '', '')",
+                    json.dumps(cp))
+    result = s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "q"}, run_id="r-resume"))
+    assert result["state"] == "done" and len(result["turns"]) == 2 and len(s.seen) == 1
+    assert "## This run so far" in s.seen[0][1]                    # it picked up where it stopped
+    assert s.outbox.get("send:p-dana:first") is None                # and did not write the first message again
+
+
+def test_a_pilot_goes_through_the_products_own_channel(tmp_path, fake_models, serve):
+    from opagent.services.factory import standin_app
+    models, _ = fake_models(scripted_agents.answer)
+    secret = "whsec_" + "c2VjcmV0LWZvci10ZXN0cy1vbmx5LTEyMzQ1Ng=="      # a test-only key
+    world_probe = tmp_path / "w"
+    world_probe.mkdir()
+    s = System(world_probe, models)
+    url = serve(standin_app(s.world, secret)) + "/mcp"
+    s.ports.delivery["factory_contract_v1"] = __import__("opagent.services.factory", fromlist=["x"]).FactoryChannel(
+        url, secret, run_id="test")
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.people.update("p-dana", stage="pilot_agreed", product="delivery-harness")
+    s.inbox.emit("pilot:quillfern:delivery-harness", "pilot.signed", "p-dana", {"product": "delivery-harness"})
+    s.store.execute("UPDATE events SET state='done' WHERE kind='prospect.new'")
+    s.quiet()
+    [request] = [a for a in s.approvals() if a["kind"] == "pilot_order"]
+    assert s.store.one("SELECT state FROM pilots")["state"] == "waiting"
+    s.world.decide(request["key"], "approved")
+    s.quiet()
+    pilot = s.store.one("SELECT * FROM pilots")
+    assert (pilot["order_id"], pilot["state"]) == ("pilot-quillfern-v1", "queued")
+    assert s.world.db.one("SELECT order_id FROM factory_orders")["order_id"] == "pilot-quillfern-v1"
+    assert s.people.get("p-dana")["stage"] == "pilot_ordered"
+    s.go(s.ports.delivery["factory_contract_v1"].close())
+
+
+@pytest.mark.parametrize("answer, actions, done", [
+    ({"note": "n", "actions": [{"tool": "x"}], "done": True}, 1, True),
+    ({"tool": "search_directory", "args": {}}, 1, None),                        # one bare action
+    ([{"tool": "a"}, {"tool": "b"}], 2, None),                                  # a bare list
+    ({"actions": [{"tool": "a"}]}, 1, None),                                    # no "done": the results decide
+    ({"note": "nothing to do"}, 0, True),
+])
+def test_common_answer_shapes_are_read_as_the_protocol(answer, actions, done):
+    from opagent.executor import normalize
+    out = normalize(answer)
+    assert (len(out["actions"]), out["done"]) == (actions, done)
+
+
+@pytest.mark.parametrize("done, outcomes, stop", [
+    (None, ["done"], True),                      # recorded, said nothing: stop (it would only record again)
+    (None, ["answered"], False),                 # looked something up: read the answer first
+    (True, ["answered"], True),                  # said it was done: done
+    (False, ["done"], False),                    # said it was not: another turn
+    (True, ["refused"], False),                  # a refusal it can fix: another turn, whatever it said
+])
+def test_when_a_run_stops_after_a_turn(done, outcomes, stop):
+    from opagent.executor import finished
+    results = [{"outcome": o, "fixable": o == "refused"} for o in outcomes]
+    assert finished({"actions": [{"tool": "x"}], "done": done}, results) is stop
+
+
+def test_a_task_that_stops_short_is_told_what_is_missing(tmp_path, fake_models):
+    # Found on a real model (2026-12-21): research looked things up, then said it was done without record_fit.
+    calls = []
+
+    def forgetful(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            return {"note": "Looks like a fit.", "actions": [], "done": True}
+        assert "this task is not finished until you use record_fit" in user
+        return scripted_agents.research(system, user)
+    models, _ = fake_models(forgetful)
+    s = System(tmp_path, models)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    result = s.go(s.executor.run("research", "p-dana", {"kind": "prospect.new", "key": "new:p-dana"}))
+    assert result["state"] == "done" and len(calls) == 2
+    assert s.people.get("p-dana")["stage"] == "qualified"
+
+
+def test_free_slots_offers_a_few_round_times_on_each_day_asked(tmp_path, fake_models):
+    # Found on a real model (2026-12-21): given six quarter hours of one morning, it asked four times for more.
+    models, _ = fake_models(scripted_agents.answer)
+    s = System(tmp_path, models)
+    out = s.go(s.executor._lookup("free_slots", {"days": 3}, "p-dana"))
+    days = out["by_owner_day"]
+    assert len(days) == 3 and all(1 <= len(v) <= 3 for v in days.values())
+    assert all(parse(t).minute in (0, 30) and parse(t) >= s.clock.now() for t in out["slots"])
+    assert out["slots"] == [t for v in days.values() for t in v] and out["minutes"] == 30
+
+
+def test_the_last_turn_says_to_finish_with_what_is_known(tmp_path, fake_models):
+    # Found on a real model (2026-12-21): research searched on every turn and never recorded the fit.
+    calls = []
+
+    def searcher(system, user):
+        calls.append(user)
+        if len(calls) < 3:
+            return {"note": "Searching.", "actions": [{"tool": "search_directory", "args": {"size": "huge"}}], "done": False}
+        assert "This is your last turn. Use record_fit now" in user
+        return scripted_agents.research(system, user)
+    models, _ = fake_models(searcher)
+    s = System(tmp_path, models)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.go(s.executor.run("research", "p-dana", {"kind": "prospect.new", "key": "new:p-dana"}))
+    assert "last turn" not in calls[1] and s.people.get("p-dana")["stage"] == "qualified"
+
+
+def test_arguments_written_beside_the_actions_are_sent_back_to_fix(tmp_path, fake_models):
+    # Found on a real model (2026-12-21): outreach wrote subject, body and claims at the top of its answer, with
+    # "actions": [], so nothing was proposed and the run ended in silence.
+    calls = []
+
+    def flat(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            return {"note": "", "actions": [], "done": True, "message_kind": "first", "subject": "s", "body": "b"}
+        if len(calls) == 2:
+            assert "your answer had body, message_kind, subject outside any action" in user
+            return scripted_agents.outreach(system, user.split("## This run so far")[0])  # now written as an action
+        return scripted_agents.outreach(system, user)                                     # sees it waits: done
+    models, _ = fake_models(flat)
+    s = System(tmp_path, models)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.people.update("p-dana", stage="qualified", product="delivery-harness", fit_score=0.9,
+                    fit_reasons=["backlog of rule changes (directory:quillfern)"])
+    s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "qualified:p-dana"}))
+    rows = s.store.all("SELECT key, kind, state FROM outbox ORDER BY id")
+    assert len(calls) == 3 and [(r["kind"], r["state"]) for r in rows] == [("send_message", "waiting"),
+                                                                           ("approval_request", "pending")]
+
+
+def _qualified(s):
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.people.update("p-dana", stage="qualified", product="delivery-harness", fit_score=0.9,
+                    fit_reasons=["backlog of rule changes (directory:quillfern)"])
+
+
+def test_outreach_that_gives_up_after_a_fixable_refusal_is_told_to_finish(tmp_path, fake_models):
+    # Found on a real model (2026-12-21): refused for a claim id in the text, it answered "actions": [], "done": true,
+    # and the qualified person would have waited with no message and no sign of it.
+    calls = []
+
+    def giving_up(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            a = json.loads(scripted_agents.outreach(system, user))
+            a["actions"][0]["args"]["body"] = "C-rules-traced. " + a["actions"][0]["args"]["body"]
+            return a
+        if len(calls) == 2:
+            return {"note": "", "actions": [], "done": True}
+        if len(calls) == 3:
+            assert "this task is not finished until you use send_message" in user
+            return scripted_agents.outreach(system, user.split("## This run so far")[0])
+        return scripted_agents.outreach(system, user)
+    models, _ = fake_models(giving_up)
+    s = System(tmp_path, models)
+    _qualified(s)
+    s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "qualified:p-dana"}))
+    assert len(calls) == 4 and "internal id C-rules-traced in the body" in calls[1]
+    assert s.store.one("SELECT state FROM outbox WHERE kind='send_message'")["state"] == "waiting"
+
+
+def test_a_refusal_for_good_ends_the_task_without_a_reminder(tmp_path, fake_models):
+    calls = []
+
+    def writer(system, user):
+        calls.append(user)
+        return {**json.loads(scripted_agents.outreach(system, user)), "done": True}
+    models, _ = fake_models(writer)
+    s = System(tmp_path, models)
+    _qualified(s)
+    s.memory.opt_out("p-dana", DANA, source_id="m-stop", by="test")                   # as set_status does
+    s.people.update("p-dana", stage="opted_out")                                       # R1: never, whatever is written
+    s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "qualified:p-dana"}))
+    assert len(calls) == 1 and not s.store.all("SELECT 1 FROM outbox WHERE kind='send_message'")

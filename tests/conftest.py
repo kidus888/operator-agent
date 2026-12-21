@@ -57,7 +57,8 @@ def fake_models(monkeypatch):
         monkeypatch.setattr(llm, "stream_chat", fake)
         monkeypatch.setattr(llm, "_DOWN", {})
         cfg = {"providers": {"p": {"base_url": "http://unused", "key_env": "STUB_MODEL_KEY"}},
-               "models": {"small": {"provider": "p", "id": "little"}}, "routes": {"small": {"model": "small"}}}
+               "models": {"small": {"provider": "p", "id": "little"}},
+               "routes": {"small": {"model": "small"}, "large": {"model": "small"}, "large_fast": {"model": "small"}}}
         return llm.Models(cfg, killed=lambda: False), seen
     return make
 

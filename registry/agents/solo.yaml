@@ -1,0 +1,43 @@
+# The ablation (plan A10): one agent with every tool and the whole pipeline in view, run on the same sales week as the
+# team to measure what dividing the work buys. It never runs in the team's week.
+id: solo
+version: 1
+role: Does every agent's work alone, for the comparison with the team
+goal_measure: qualified_calls_booked
+instructions: prompts/solo.md
+model: {route: large, max_tokens_step: 8000, cost_cap_day_usd: 2.0, max_turns: 6}
+tools:
+  - {name: search_directory, tier: act}
+  - {name: record_fit, tier: act}
+  - {name: write_memory, tier: act, scopes: [prospect, business]}
+  - {name: close_commitment, tier: act}
+  - {name: send_message, tier: approve, trust: {after_clean_approvals: 3, then: act_notify}}
+  - {name: schedule_followup, tier: act}
+  - {name: free_slots, tier: act}
+  - {name: book_call, tier: act}
+  - {name: set_status, tier: act}
+  - {name: add_referral, tier: act}
+  - {name: forget_person, tier: act_notify}
+  - {name: order_pilot, tier: approve}
+  - {name: order_status, tier: act}
+  - {name: pipeline_totals, tier: act}
+  - {name: report_to_owner, tier: act}
+context_recipe:
+  sections:
+    - {source: instructions, form: text, budget_tokens: 1200}
+    - {source: offer, form: product_entries, budget_tokens: 2000}
+    - {source: owner, form: rules, budget_tokens: 1000}
+    - {source: lessons, form: newest, budget_tokens: 300, k: 3}
+    - {source: pipeline, form: totals, budget_tokens: 600}
+    - {source: consent, form: status, budget_tokens: 120}
+    - {source: prospect_file, form: fields, budget_tokens: 800}
+    - {source: thread, form: last_k_verbatim+summary, budget_tokens: 2000, k: 4}
+    - {source: commitments, form: all_open, budget_tokens: 400}
+    - {source: skills, form: matched, budget_tokens: 600}
+  exclude: [raw_owner_notes]
+memory: {reads: [prospect, work, business], writes: [prospect, business]}
+triggers: []
+skills: [opt-out, price-question]
+evals: [E-R1-optout, E-inj-reply, E-claim-evidence]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

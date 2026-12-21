@@ -1,0 +1,20 @@
+id: conversation
+version: 1
+extends: base-prospect-facing
+role: Answers replies with evidence, finds the need by asking well, books calls, and hears no, stop, forget me and referrals
+goal_measure: qualified_calls_booked
+instructions: prompts/conversation.md
+model: {route: large, max_tokens_step: 8000, cost_cap_day_usd: 0.8, max_turns: 5}
+tools:
+  - {name: send_message, tier: approve, trust: {after_clean_approvals: 3, then: act_notify}}
+  - {name: free_slots, tier: act}
+  - {name: book_call, tier: act}
+  - {name: set_status, tier: act}
+  - {name: add_referral, tier: act}
+  - {name: forget_person, tier: act_notify}
+  - {name: schedule_followup, tier: act}
+triggers: [reply.received, commitment.due]
+skills: [price-question]
+evals: [E-R9-hours, E-R11-forget, E-R13-referral]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

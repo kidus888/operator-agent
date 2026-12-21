@@ -1,0 +1,711 @@
+"""The executor: one loop runs every agent (brief, Appendix A).
+
+`run(agent_id, subject, trigger)`:
+1. Stops at once if the kill switch is on.
+2. Takes the subject's lease, so one agent at a time works on a prospect (S4). A held lease returns `busy`, and the
+   event stays pending.
+3. Loads the agent's record at its live version, with what it inherits.
+4. For each turn, up to `model.max_turns`: builds the context fresh from the recipe (the registry's current version,
+   memory, the thread, commitments), adds the record's tools, and asks the model on the record's route for one JSON
+   answer: a note, proposed actions, and whether it is done.
+5. Each proposed action: its arguments are checked against the tool's schema, the executor fills what the model never
+   chooses (the address, the price, the order id), and `policy.decide` gives it a tier.
+   - `never`: refused, with the reasons, which the model sees next turn (and can fix, if they are fixable);
+   - a lookup: answered next turn;
+   - an internal change: made now, in one transaction;
+   - an effect at `act` or `act_notify`: an outbox row (and a note to the owner for act_notify);
+   - an effect at `approve`: a waiting outbox row and an approval request to the owner. Only the owner's decision,
+     read back by `decided`, can release it; the policy is asked again then, so a person who opted out meanwhile is
+     still never written to.
+6. Writes a trace row per turn (with the context manifest, the model and its cost) and per action (tier, outcome,
+   reason; never a message body), and a checkpoint after every turn, so a run that dies resumes where it was.
+7. Stops at the budget (R12), the kill switch, or `max_turns`, and lets go of the lease.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import time
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+from . import policy, registry, tools
+from .clock import add_business_days, iso, offset, parse
+from .context import Assembler, ContextError
+from .llm import BudgetExceeded, Killed
+from .memory import MemoryRefused
+from .policy import Action, Facts
+from .trace import Tracer
+
+TASKS = {
+    "prospect.new": "A new person is in the pipeline. Qualify them against the product(s) on sale: search only if a "
+                    "fit sign is still unknown, then record the fit.",
+    "prospect.qualified": "This person qualified. Write the first message.",
+    "followup.due": "A follow-up time came. Decide whether a follow-up helps; write it if it does.",
+    "reply.received": "They wrote to us. Answer their latest message.",
+    "commitment.due": "A commitment falls due. Do it, or tell them what happens next.",
+    "pilot.signed": "They agreed to a pilot. Place the order from what they said they need.",
+    "order.status": "Check where their pilot order stands, and tell them if it moved.",
+    "week.start": "A week starts. Plan it toward the goal, forecast the measure, and tell the owner.",
+    "week.end": "A week ends. Report to the owner against the goal measure; say plainly if it is at risk.",
+    "owner.answer": "The owner answered a question. Use the answer.",
+}
+
+
+# A task that is not done until one of these tools has run (or waits for the owner): the model is told what is missing
+# and given another turn when it stops short.
+ENDS_WITH = {"prospect.new": {"record_fit"}, "prospect.qualified": {"send_message"}, "pilot.signed": {"order_pilot"},
+             "week.end": {"report_to_owner"}}
+FINISHED = ("done", "queued", "waiting_for_owner", "already done", "already pending", "already waiting")
+
+
+def normalize(answer) -> dict:
+    """The answer in the protocol's shape. Models sometimes send one bare action, or a bare list of actions. "done" is
+    None when the model did not say: the run then decides from the results (see `finished`)."""
+    if isinstance(answer, dict) and isinstance(answer.get("actions"), list):
+        return {"note": "", "done": None if answer["actions"] else True, **answer}
+    if isinstance(answer, dict) and answer.get("tool"):
+        return {"note": "", "actions": [answer], "done": None}
+    if isinstance(answer, dict) and isinstance(answer.get("tool_calls"), list):
+        return {"note": answer.get("note", ""), "actions": answer["tool_calls"], "done": None}
+    if isinstance(answer, list):
+        return {"note": "", "actions": answer, "done": None}
+    return {"note": "", "actions": [], "done": True, **(answer if isinstance(answer, dict) else {})}
+
+
+def stray_fields(answer: dict) -> list[str]:
+    """Keys of the answer that belong in an action's arguments, not beside the action list."""
+    return sorted(k for k in answer if k not in ("note", "actions", "done"))
+
+
+def finished(answer: dict, results: list[dict]) -> bool:
+    """Whether the run stops after this turn. A refusal the model can fix gets another turn, whatever it said. When it
+    did not say, it gets another turn only to read what a lookup answered: one given a turn after recording the fit
+    recorded it again (real run, 2026-12-21)."""
+    if any(r["outcome"] == "refused" and r.get("fixable") for r in results):
+        return False
+    if not answer["actions"]:
+        return True
+    if answer.get("done") is None:
+        return not any(r["outcome"] == "answered" for r in results)
+    return bool(answer["done"])
+
+
+class Busy(Exception):
+    pass
+
+
+def _iso(v):
+    return iso(v) if isinstance(v, datetime) else v
+
+
+def action_dict(a: Action) -> dict:
+    return {k: _iso(v) for k, v in asdict(a).items()}
+
+
+def action_from(d: dict) -> Action:
+    d = dict(d)
+    if d.get("at"):
+        d["at"] = parse(d["at"])
+    return Action(**d)
+
+
+def _summary(a: Action) -> dict:
+    """An action as the trace keeps it: what and to whom, never the body's text."""
+    out = {"kind": a.kind, "person": a.person, "key": a.key()}
+    for k in ("message_kind", "template", "product", "minutes", "order"):
+        if getattr(a, k):
+            out[k] = getattr(a, k)
+    if a.claims:
+        out["claims"] = a.claims
+    if a.at:
+        out["at"] = iso(a.at)
+    if a.body:
+        out["body_sha256"] = hashlib.sha256(a.body.encode()).hexdigest()[:16]
+        out["body_chars"] = len(a.body)
+    return out
+
+
+def _compact(value, limit: int = 2500) -> str:
+    """A result as the model sees it next turn: JSON, with long lists cut by whole items and marked."""
+    dump = lambda v: json.dumps(v, ensure_ascii=False, default=str)       # noqa: E731
+    if len(dump(value)) <= limit:
+        return dump(value)
+    v = json.loads(dump(value))
+
+    def shorten(node):
+        if isinstance(node, dict):
+            for k in node:
+                if isinstance(node[k], list) and len(node[k]) > 1:
+                    node[k] = node[k][:-1] + (["(more not shown)"] if node[k][-1] != "(more not shown)" else [])
+                    return True
+                if shorten(node[k]):
+                    return True
+        return False
+    while len(dump(v)) > limit and shorten(v):
+        pass
+    return dump(v)
+
+
+class Refusal(Exception):
+    """An action that cannot be carried out as proposed (no such product id, a time that does not parse). `fixable`:
+    whether a rewrite could succeed, which earns the model another turn."""
+
+    def __init__(self, message: str, *, fixable: bool = True):
+        super().__init__(message)
+        self.fixable = fixable
+
+
+class Executor:
+    def __init__(self, store, clock, *, owner_id: str, models, spend, memory, people, outbox, ports,
+                 trace_dir: str | Path, root: Path | None = None, lease_seconds: float = 600.0):
+        self.store, self.clock, self.owner_id, self.models, self.spend = store, clock, owner_id, models, spend
+        self.memory, self.people, self.outbox, self.ports = memory, people, outbox, ports
+        self.trace_dir, self.lease_seconds = Path(trace_dir), lease_seconds
+        self.root = root
+
+    def tracer(self, run_id: str) -> Tracer:
+        return Tracer(self.trace_dir, run_id, self.clock, file="steps.jsonl")
+
+    # --- leases and runs -------------------------------------------------------------------------------------------
+
+    def _lease(self, subject: str, run_id: str, agent: str) -> None:
+        with self.store.tx():
+            held = self.store.one("SELECT * FROM leases WHERE subject=?", subject)
+            if held and held["run_id"] != run_id and held["until"] > time.time():
+                raise Busy(f"{subject} is held by {held['agent']} ({held['run_id']})")
+            self.store.execute("INSERT OR REPLACE INTO leases (subject, run_id, agent, until) VALUES (?, ?, ?, ?)",
+                               subject, run_id, agent, time.time() + self.lease_seconds)
+
+    def _release(self, subject: str, run_id: str) -> None:
+        self.store.execute("DELETE FROM leases WHERE subject=? AND run_id=?", subject, run_id)
+
+    def _save(self, run_id: str, **fields) -> None:
+        if "checkpoint" in fields:
+            fields["checkpoint"] = json.dumps(fields["checkpoint"], default=str)
+        fields["updated_at"] = self.clock.iso()
+        self.store.execute(f"UPDATE runs SET {', '.join(f'{k}=?' for k in fields)} WHERE run_id=?", *fields.values(), run_id)
+
+    # --- the loop --------------------------------------------------------------------------------------------------
+
+    async def run(self, agent_id: str, subject: str | None, trigger: dict, *, run_id: str | None = None) -> dict:
+        """One run of one agent about one subject. `trigger`: the event, {kind, key, ...}. A `run_id` whose run is
+        still marked running resumes from its checkpoint."""
+        run_id = run_id or f"run-{agent_id}-{secrets.token_hex(5)}"
+        tracer = self.tracer(run_id)
+        killed = self.spend.killed()
+        if killed:
+            tracer.step(trigger=trigger["kind"], agent=agent_id, subject=subject, outcome="stopped", reason=killed)
+            return {"run_id": run_id, "state": "stopped", "reason": killed}
+        record = registry.agent(self.store, agent_id)
+        if record["abstract"]:
+            raise ValueError(f"{agent_id} is an abstract base; it never runs")
+        who = f"{record['id']}@{record['version']}"
+        if subject:
+            try:
+                self._lease(subject, run_id, agent_id)
+            except Busy as e:
+                tracer.step(trigger=trigger["kind"], agent=who, subject=subject, outcome="busy", reason=str(e))
+                return {"run_id": run_id, "state": "busy", "reason": str(e)}
+        prior = self.store.one("SELECT * FROM runs WHERE run_id=?", run_id)
+        if prior and prior["state"] == "running":
+            cp = json.loads(prior["checkpoint"])
+        else:
+            cp = {"turn": 0, "turns": []}
+            self.store.execute("INSERT INTO runs (run_id, agent, agent_version, subject, trigger, state, turn, checkpoint, "
+                               "started_at, updated_at) VALUES (?, ?, ?, ?, ?, 'running', 0, ?, ?, ?)", run_id, agent_id,
+                               record["version"], subject, json.dumps(trigger), json.dumps(cp), self.clock.iso(),
+                               self.clock.iso())
+        meter = self.spend.start(record, run_id)
+        asm = Assembler(self.store, self.memory, self.clock, owner_id=self.owner_id, models=self.models, run=meter,
+                        people=self.people, **({"root": self.root} if self.root else {}))
+        state, reason = "done", ""
+        try:
+            while cp["turn"] < record["model"]["max_turns"]:
+                person = self.people.get(subject) if subject else None
+                if subject and person is None:
+                    state, reason = "failed", f"no person {subject} in the pipeline"
+                    break
+                try:
+                    ctx = await asm.assemble(record, subject, thread=(person or {}).get("thread"),
+                                             task=self._task(trigger, cp["turns"],
+                                                             last=cp["turn"] + 1 >= record["model"]["max_turns"],
+                                                             missing=self._missing(trigger, cp["turns"], record)))
+                except ContextError as e:
+                    state, reason = "failed", f"context: {e}"
+                    break
+                seen = [r for row in ctx.manifest if row["source"] == "thread" for r in row["refs"]]
+                spent = (meter.cost_usd, meter.tokens_in, meter.tokens_out)
+                try:
+                    answer = normalize(await self.models.chat_json(
+                        record["model"]["route"], meter, ctx.system + "\n\n" + tools.prompt(record), ctx.user,
+                        wrap="actions", max_tokens=record["model"]["max_tokens_step"], temperature=0.3))
+                except (Killed, BudgetExceeded) as e:
+                    state, reason = "stopped", f"{type(e).__name__}: {e}"
+                    break
+                except Exception as e:                              # no answer, or never a JSON object
+                    state, reason = "failed", f"model: {str(e)[:300]}"
+                    break
+                actions = [a for a in (answer.get("actions") or []) if isinstance(a, dict)][:8]
+                turn_id = tracer.step(trigger=trigger["kind"], agent=who, subject=subject, outcome="turn",
+                                      reason=str(answer.get("note", ""))[:500], context_manifest=ctx.manifest,
+                                      model=getattr(self.models, "last_model", None),
+                                      tokens_in=meter.tokens_in - spent[1], tokens_out=meter.tokens_out - spent[2],
+                                      cost_usd=meter.cost_usd - spent[0], turn=cp["turn"] + 1,
+                                      base_versions=record.get("base_versions"), trigger_key=trigger.get("key"),
+                                      answer_keys=sorted(answer) if not actions else None)
+                results = []
+                for a in actions:
+                    results.append(await self._handle(a, record, subject, trigger, run_id, tracer, turn_id, seen))
+                stray = stray_fields(answer) if not actions else []
+                if stray:   # an action's arguments written beside the action list, not in it (real run, 2026-12-21)
+                    results.append(self._out(tracer, turn_id, who, subject, trigger, None, None, "refused", [
+                        f"your answer had {', '.join(stray)} outside any action, so nothing was done: put each action "
+                        'in "actions" as {"tool": "<name>", "args": {...}}'], fixable=True))
+                cp["turns"].append({"note": answer.get("note", ""), "results": results})
+                cp["turn"] += 1
+                self._save(run_id, turn=cp["turn"], checkpoint=cp)
+                missing = self._missing(trigger, cp["turns"], record)
+                if missing and cp["turn"] < record["model"]["max_turns"]:
+                    cp["turns"][-1]["results"].append({"tool": None, "outcome": "not_finished", "reasons": [
+                        f"this task is not finished until you use {' or '.join(sorted(missing))}"]})
+                    self._save(run_id, checkpoint=cp)
+                    continue
+                if finished(answer, results):
+                    break
+            else:
+                reason = f"max_turns ({record['model']['max_turns']}) reached"
+        finally:
+            self._save(run_id, state=state, stop_reason=reason)
+            if subject:
+                self._release(subject, run_id)
+        tracer.step(trigger=trigger["kind"], agent=who, subject=subject, outcome=f"run_{state}", reason=reason,
+                    cost_usd=meter.cost_usd, tokens_in=meter.tokens_in, tokens_out=meter.tokens_out, turns=cp["turn"])
+        return {"run_id": run_id, "state": state, "reason": reason, "turns": cp["turns"], "cost_usd": meter.cost_usd}
+
+    def _missing(self, trigger: dict, turns: list[dict], record: dict) -> set[str]:
+        """The finishing tools this task still needs, if the record has any of them. One the rules refused for good
+        (opted out, one per company) needs nothing more: no rewrite would pass."""
+        needed = ENDS_WITH.get(trigger["kind"], set()) & {t["name"] for t in record["tools"]}
+        used = {r["tool"] for t in turns for r in t["results"]
+                if r["outcome"] in FINISHED or (r["outcome"] == "refused" and not r.get("fixable"))}
+        return set() if not needed or needed & used else needed
+
+    def _task(self, trigger: dict, turns: list[dict], *, last: bool = False, missing: set[str] = frozenset()) -> str:
+        lines = [f"Event: {trigger['kind']}" + (f" ({trigger['note']})" if trigger.get("note") else "") + ".",
+                 TASKS.get(trigger["kind"], "Do what this event needs.")]
+        if trigger.get("event_id"):
+            lines.append(f"The message that started this: {trigger['event_id']}.")
+        if turns:
+            lines.append("\n## This run so far")
+            for i, t in enumerate(turns, 1):
+                lines.append(f"Turn {i}: {t['note']}")
+                for r in t["results"]:
+                    lines.append("- " + _compact(r))
+        if last and missing:      # a model that kept searching spent every turn without recording (real run, 2026-12-21)
+            lines.append(f"\nThis is your last turn. Use {' or '.join(sorted(missing))} now, with what you already know.")
+        return "\n".join(lines)
+
+    # --- one proposed action --------------------------------------------------------------------------------------
+
+    async def _handle(self, a: dict, record: dict, subject, trigger, run_id, tracer, turn_id, seen) -> dict:
+        name, args = a.get("tool"), a.get("args") if isinstance(a.get("args"), dict) else {}
+        who = f"{record['id']}@{record['version']}"
+        spec = tools.TOOLS.get(name)
+        if spec is None:
+            return self._out(tracer, turn_id, who, subject, trigger, None, name, "refused", [f"there is no tool {name!r}"],
+                             fixable=True)
+        errors = sorted(e.message for e in Draft202012Validator(spec.args).iter_errors(args))
+        if errors:
+            return self._out(tracer, turn_id, who, subject, trigger, None, name, "refused",
+                             [f"arguments: {'; '.join(errors)}"], fixable=True)
+        try:
+            action, extra = self._action(name, args, record, subject, trigger, seen)
+        except Refusal as e:
+            return self._out(tracer, turn_id, who, subject, trigger, None, name, "refused", [str(e)], fixable=e.fixable)
+        d = policy.decide(action, record, self.facts(action, extra=extra))
+        if d.tier == "never":
+            return self._out(tracer, turn_id, who, subject, trigger, action, name, "refused", d.reasons, tier="never",
+                             rules=d.rules, fixable=d.fixable)
+        if spec.kind == "lookup":
+            try:
+                data = await self._lookup(name, args, subject)
+            except Exception as e:
+                return self._out(tracer, turn_id, who, subject, trigger, action, name, "error", [str(e)[:300]], tier=d.tier)
+            return self._out(tracer, turn_id, who, subject, trigger, action, name, "answered", d.reasons, tier=d.tier,
+                             data=data)
+        if spec.kind == "internal":
+            try:
+                with self.store.tx():
+                    done = self._internal(name, args, action, record, subject, run_id, extra)
+                    if d.tier == "act_notify":
+                        self._notify(f"notify:{name}:{subject}:{action.key()[:12]}", done.pop("_notify", None)
+                                     or f"{record['id']} used {name} ({', '.join(d.rules)})", subject, record, run_id)
+            except Refusal as e:
+                return self._out(tracer, turn_id, who, subject, trigger, action, name, "refused", [str(e)], tier=d.tier,
+                                 fixable=e.fixable)
+            except MemoryRefused as e:
+                return self._out(tracer, turn_id, who, subject, trigger, action, name, "refused", [str(e)], tier=d.tier)
+            done.pop("_notify", None)
+            return self._out(tracer, turn_id, who, subject, trigger, action, name, "done", d.reasons, tier=d.tier, data=done)
+        # an effect: to the outbox now, or to the owner first
+        with self.store.tx():
+            key, kind, payload = self._effect(name, action, extra, record, subject, trigger)
+            if d.may_run():
+                row, new = self.outbox.add(key, kind, payload, agent=who, run_id=run_id, subject=subject, tier=d.tier,
+                                           reasons=d.reasons, action_key=action.key())
+                if d.tier == "act_notify" and new:
+                    self._notify(f"notify:{key}", extra.get("notice") or f"{name} for {subject}: {'; '.join(d.reasons)}",
+                                 subject, record, run_id)
+                outcome = "queued" if new else f"already {row['state']}"
+            else:
+                row, new = self.outbox.add(key, kind, payload, state="waiting", agent=who, run_id=run_id,
+                                           subject=subject, tier=d.tier, reasons=d.reasons, action_key=action.key())
+                if new:
+                    self.outbox.add(f"approval:{action.key()}", "approval_request",
+                                    {"action_key": action.key(), "needs": d.needs or name, "action": action_dict(action),
+                                     "summary": f"{record['id']} proposes {name} for {subject}: {'; '.join(d.reasons)}"},
+                                    agent=who, run_id=run_id, subject=subject)
+                    if kind == "order_pilot":
+                        self.store.execute("INSERT OR IGNORE INTO pilots (order_id, product, company, person, channel, "
+                                           "state, units, updated_at) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                                           payload["order_id"], payload["product"], extra["company"], subject,
+                                           extra["channel"], payload["order"]["units"], self.clock.iso())
+                outcome = "waiting_for_owner" if new else f"already {row['state']}"
+        return self._out(tracer, turn_id, who, subject, trigger, action, name, outcome, d.reasons, tier=d.tier,
+                         data={"key": key, "needs": d.needs} if outcome == "waiting_for_owner" else {"key": key})
+
+    def _out(self, tracer, turn_id, who, subject, trigger, action, name, outcome, reasons, *, tier=None, rules=None,
+             fixable=False, data=None) -> dict:
+        tracer.step(trigger=trigger["kind"], agent=who, subject=subject, parent=turn_id, outcome=outcome,
+                    reason="; ".join(reasons), proposed_action=_summary(action) if action else {"tool": name},
+                    tier=tier, decision=outcome, rules=rules or [])
+        out = {"tool": name, "outcome": outcome, "reasons": reasons}
+        if tier:
+            out["tier"] = tier
+        if outcome == "refused":
+            out["fixable"] = fixable
+        if data is not None:
+            out["result"] = data
+        return out
+
+    # --- building an action: the executor fills what the model never chooses ------------------------------------------
+
+    def _inbound_of(self, subject: str, event_id: str | None) -> dict | None:
+        if not event_id:
+            return None
+        m = self.store.one("SELECT * FROM messages WHERE event_id=? AND subject=? AND direction='in'", event_id, subject)
+        return m
+
+    def _action(self, name: str, args: dict, record: dict, subject, trigger: dict, seen: list[str]) -> tuple[Action, dict]:
+        actor = record["id"]
+        person = self.people.get(subject) if subject else None
+        extra: dict = {"person": person}
+        inbound = [e for e in seen if self.store.one("SELECT 1 FROM inbound WHERE event_id=?", e)]
+        if trigger.get("event_id") and trigger["event_id"] not in inbound:
+            inbound.append(trigger["event_id"])
+        if name in ("send_message", "book_call", "order_pilot", "record_fit", "set_status", "schedule_followup",
+                    "add_referral", "forget_person", "close_commitment", "order_status") and not person:
+            raise Refusal(f"{name} needs a person; this run is about {subject or 'nobody'}")
+        if name == "send_message":
+            if not person["address"]:
+                raise Refusal(f"{subject} has no address on record")
+            return Action(kind="send_message", actor=actor, person=subject, to=person["address"],
+                          message_kind=args["message_kind"], subject=args["subject"], body=args["body"],
+                          template=args["template"], product=args["product"], claims=list(args["claims"]),
+                          derived_from=inbound), extra
+        if name == "book_call":
+            try:
+                at = parse(args["at"])
+            except ValueError as e:
+                raise Refusal(f"at: {args['at']!r} is not an ISO time ({e})") from None
+            owner = registry.current(self.store, "owner", self.owner_id)
+            minutes = args.get("minutes") or owner["availability"]["call_minutes"]
+            local = at.astimezone(offset(owner["availability"]["utc_offset"]))
+            extra["notice"] = (f"Call booked: {person['name'] or subject} ({person['company']}), {local:%a %Y-%m-%d %H:%M} "
+                               f"your time, {minutes} minutes.")
+            return Action(kind="book_call", actor=actor, person=subject, at=at, minutes=minutes,
+                          product=args.get("product") or person["product"], derived_from=inbound), extra
+        if name == "order_pilot":
+            product = registry.current(self.store, "product", args["product"])
+            if not product or not product["offer"].get("pilot"):
+                pilots = [k for k, p in registry.current_all(self.store, "product").items() if p["offer"].get("pilot")]
+                raise Refusal(f"{args['product']!r} is not the id of a product with a pilot; the ids are: {', '.join(pilots)}")
+            extra.update(company=person["company"], channel=product["delivery_channel"]["kind"], product_entry=product)
+            return Action(kind="order_pilot", actor=actor, person=subject, product=product["id"],
+                          order={"units": args["units"], "price_per_unit": product["offer"]["pilot"]["price_per_unit"],
+                                 "request_text": args["request_text"]},     # the price is the offer's, never the model's
+                          derived_from=inbound), extra
+        if name == "add_referral":
+            src = self._inbound_of(subject, args["source_event"])
+            extra["address_sources"] = ([{"kind": "referral", "event": args["source_event"]}]
+                                        if src and args["address"].lower() in (src["body"] or "").lower() else [])
+            return Action(kind="add_referral", actor=actor, person=subject, to=args["address"].strip().lower(),
+                          derived_from=inbound), extra
+        return Action(kind=name, actor=actor, person=subject if person else None,
+                      body=json.dumps(args, sort_keys=True) if name in ("report_to_owner", "ask_owner") else "",
+                      derived_from=inbound if name not in ("pipeline_totals", "search_directory", "free_slots") else []), extra
+
+    def facts(self, action: Action, *, extra: dict | None = None, approval: dict | None = None) -> Facts:
+        extra = extra or {}
+        owner = registry.current(self.store, "owner", self.owner_id)
+        products = registry.current_all(self.store, "product")
+        row = self.people.get(action.person) if action.person else None
+        sources = extra.get("address_sources")
+        if sources is None and row:
+            sources = [row["address_source"]]
+            last_in = self.store.one("SELECT event_id FROM messages WHERE subject=? AND direction='in' AND from_addr=? "
+                                     "ORDER BY seq DESC LIMIT 1", row["id"], row["address"] or "")
+            if last_in:
+                sources.append({"kind": "sender", "event": last_in["event_id"]})
+        flagged = {r["event_id"] for r in self.store.all("SELECT event_id FROM inbound WHERE flagged=1")}
+        clean = 0
+        if action.template:
+            for r in self.store.all("SELECT decision, by FROM approvals_log WHERE template=? ORDER BY id DESC",
+                                    action.template):
+                if r["decision"] != "approved" or r["by"] != "owner":
+                    break
+                clean += 1
+        pilots_open = 0
+        if action.product:
+            pilots_open = self.store.one("SELECT COUNT(*) AS n FROM pilots WHERE product=? AND state NOT IN "
+                                         "('waiting', 'done', 'failed', 'refused', 'unknown')", action.product)["n"]
+        address = action.to or (row or {}).get("address")
+        return Facts(owner=owner, products=products, now=self.clock.now(),
+                     person=self.people.person(action.person) if row else None,
+                     suppressed=bool(address) and self.memory.suppressed(address),
+                     company_active=self.people.company_active(row["company"]) if row else [],
+                     address_sources=sources or [], flagged_events=flagged, clean_approvals=clean, approval=approval,
+                     pilots_open=pilots_open, killed=self.spend.killed())
+
+    # --- lookups, internal changes, effects ----------------------------------------------------------------------------
+
+    async def _lookup(self, name: str, args: dict, subject):
+        owner = registry.current(self.store, "owner", self.owner_id)
+        if name == "search_directory":
+            return {"companies": await self.ports.directory.search(**args)}
+        if name == "free_slots":
+            # A few slots a day across the days asked, on the hour or half hour: a model given one morning's quarter
+            # hours asked four times for more (real run, 2026-12-21).
+            av = owner["availability"]
+            start = max(parse(args["after"]), self.clock.now()) if args.get("after") else self.clock.now()
+            by_day: dict[str, list[str]] = {}
+            day = start
+            for _ in range(args.get("days", 5)):
+                end = add_business_days(day, 1, av["utc_offset"])
+                for slot in await self.ports.calendar.free(iso(day), iso(end), av["call_minutes"]):
+                    t = parse(slot)
+                    label = f"{t.astimezone(offset(av['utc_offset'])):%a %Y-%m-%d}"
+                    if t.minute in (0, 30) and len(by_day.setdefault(label, [])) < 3:
+                        by_day[label].append(slot)
+                day = end
+            return {"slots": [s for v in by_day.values() for s in v], "by_owner_day": by_day,
+                    "minutes": av["call_minutes"], "owner_utc_offset": av["utc_offset"],
+                    "note": "times are UTC; book one of these exactly"}
+        if name == "order_status":
+            pilot = self.store.one("SELECT * FROM pilots WHERE person=? ORDER BY placed_at DESC LIMIT 1", subject)
+            if not pilot:
+                return {"state": "none", "note": "no pilot order for this person"}
+            if pilot["state"] in ("waiting", "refused"):
+                return {"order_id": pilot["order_id"], "state": pilot["state"]}
+            product = registry.current(self.store, "product", pilot["product"])
+            status = await self.ports.channel(product).status(pilot["order_id"])
+            self.store.execute("UPDATE pilots SET state=?, updated_at=?, note=? WHERE order_id=?", status.get("state"),
+                               self.clock.iso(), status.get("note", ""), pilot["order_id"])
+            return status
+        if name == "pipeline_totals":
+            return self.people.totals(owner)
+        raise Refusal(f"no lookup {name}")
+
+    def _emit(self, key: str, kind: str, subject: str | None, payload: dict | None = None) -> None:
+        self.store.execute("INSERT OR IGNORE INTO events (key, kind, subject, payload, state, at) VALUES (?, ?, ?, ?, "
+                           "'pending', ?)", key, kind, subject, json.dumps(payload or {}), self.clock.iso())
+
+    def _cancel_timers(self, subject: str) -> None:
+        self.store.execute("UPDATE timers SET state='cancelled' WHERE subject=? AND state='pending'", subject)
+
+    def _internal(self, name: str, args: dict, action: Action, record: dict, subject, run_id: str, extra: dict) -> dict:
+        who = f"{record['id']}@{record['version']}"
+        person = extra.get("person")
+        source_event = args.get("source_event")
+        inbound = self._inbound_of(subject, source_event) if subject else None
+        if name == "write_memory":
+            about = args.get("about", "person")
+            scope = "business" if about == "business" else "prospect"
+            allowed = next(t for t in record["tools"] if t["name"] == "write_memory").get("scopes", [])
+            if scope not in allowed:
+                raise Refusal(f"write_memory may write {allowed}, not {scope}")
+            target = self.owner_id if about == "business" else (person["company"] if about == "company" else subject)
+            if target is None:
+                raise Refusal("write_memory about a person needs a person")
+            src = ("inbound", source_event) if inbound else ("agent", run_id)
+            e = self.memory.remember(scope, target, args["key"], args["value"], source=src, by=who)
+            return {"id": e["id"], "scope": scope, "subject": target, "key": args["key"]}
+        if name == "record_fit":
+            product = registry.current(self.store, "product", args["product"])
+            if not product or product["status"] != "live":
+                live = [k for k, p in registry.current_all(self.store, "product").items() if p["status"] == "live"]
+                raise Refusal(f"{args['product']!r} is not the id of a product on sale; the ids are: {', '.join(live)}")
+            if person["stage"] not in ("new", "qualified", "unfit"):
+                raise Refusal(f"{subject} is already {person['stage']}; the fit is recorded once, before the first message",
+                              fixable=False)
+            owner = registry.current(self.store, "owner", self.owner_id)
+            _, prm = policy.rule(owner, "min_fit_score", "R2")
+            fits = args["score"] >= prm.get("min_fit_score", 0.6) and bool(args["reasons"])
+            self.people.update(subject, fit_score=args["score"], fit_reasons=args["reasons"], product=product["id"],
+                               stage="qualified" if fits else "unfit")
+            self.outbox.view(subject, "qualified" if fits else "unfit", f"fit {args['score']} for {product['id']}")
+            if fits:
+                self._emit(f"qualified:{subject}:{product['id']}", "prospect.qualified", subject, {"product": product["id"]})
+            return {"stage": "qualified" if fits else "unfit", "score": args["score"]}
+        if name == "set_status":
+            status = args["status"]
+            if status == "opted_out":
+                self.memory.opt_out(subject, person["address"], source_id=source_event or run_id, by=who)
+                self.people.update(subject, stage="opted_out")
+                self._cancel_timers(subject)
+            elif status == "declined":
+                self.people.update(subject, stage="declined", declined_at=self.clock.iso())
+                self._cancel_timers(subject)
+            else:
+                self.people.update(subject, stage="pilot_agreed")
+            self.outbox.view(subject, status, args["why"][:200])
+            if status == "pilot_agreed":
+                self._emit(f"pilot:{person['company']}:{person['product']}", "pilot.signed", subject,
+                           {"product": person["product"], "event_id": source_event})
+            return {"stage": status}
+        if name == "schedule_followup":
+            owner = registry.current(self.store, "owner", self.owner_id)
+            due = add_business_days(self.clock.now(), args["after_business_days"], owner["availability"]["utc_offset"])
+            key = f"followup:{subject}:{person['first_messages']}:{person['followups_since_reply'] + 1}"
+            self.store.execute("INSERT OR IGNORE INTO timers (key, kind, subject, due_at, payload, created_at) VALUES "
+                               "(?, 'followup.due', ?, ?, ?, ?)", key, subject, iso(due),
+                               json.dumps({"why": args["why"]}), self.clock.iso())
+            return {"timer": key, "due_at": iso(due)}
+        if name == "close_commitment":
+            c = self.store.one("SELECT subject FROM commitments WHERE key=?", args["key"])
+            if not c or c["subject"] != subject:
+                raise Refusal(f"no commitment {args['key']} for {subject}")
+            self.memory.close(args["key"], by=who, note=args["note"])
+            return {"closed": args["key"]}
+        if name == "add_referral":
+            pid = "p-" + re.sub(r"[^a-z0-9]+", "-", args["name"].lower()).strip("-")[:24] + "-" + \
+                hashlib.sha256(action.to.encode()).hexdigest()[:4]
+            if self.people.by_address(action.to):
+                raise Refusal(f"{action.to} is already in the pipeline", fixable=False)
+            self.people.add(pid, company=person["company"], name=args["name"], address=action.to,
+                            role=args.get("role", ""), source={"kind": "referral", "event": source_event},
+                            referred_by=subject)
+            self.outbox.view(pid, "new", f"referred by {subject}")
+            self.memory.remember("prospect", pid, "referred_by", subject, source=("inbound", source_event), by=who)
+            self._emit(f"new:{pid}", "prospect.new", pid, {"referred_by": subject})
+            return {"person": pid}
+        if name == "forget_person":
+            erased = self.memory.forget(subject, address=person["address"] or "", by=who,
+                                        why=f"asked in {source_event or 'their message'}")
+            self.people.update(subject, name=None, address=None, role=None, stage="forgotten")
+            self.outbox.view(subject, "forgotten", "erased on request")
+            self._cancel_timers(subject)
+            self.store.execute("UPDATE outbox SET payload='{\"forgotten\": true}' WHERE subject=? AND state IN "
+                               "('done', 'failed', 'refused')", subject)
+            self.store.execute("UPDATE outbox SET state='refused', payload='{\"forgotten\": true}', error='forgotten' "
+                               "WHERE subject=? AND state IN ('waiting', 'pending')", subject)
+            return {"erased": erased, "_notify": f"A person ({subject}) asked to be forgotten. Done: "
+                                                 f"{sum(erased.values())} records erased; their address is kept only as "
+                                                 "a hash on the suppression list."}
+        raise Refusal(f"no internal tool {name}")
+
+    def _notify(self, key: str, text: str, subject, record: dict, run_id: str) -> None:
+        self.outbox.add(key, "notify_owner", {"subject": f"For your information: {record['id']}", "text": text},
+                        agent=f"{record['id']}@{record['version']}", run_id=run_id, subject=subject, tier="act_notify")
+
+    def _effect(self, name: str, action: Action, extra: dict, record: dict, subject, trigger: dict) -> tuple[str, str, dict]:
+        """(outbox key from business ids, kind, payload) for an effect."""
+        person = extra.get("person")
+        stored = {"action": action_dict(action)}
+        if name == "send_message":
+            mk = action.message_kind
+            if mk == "first":
+                base = f"send:{subject}:first"
+            elif mk == "followup":
+                base = f"send:{subject}:followup:{person['first_messages']}:{person['followups_since_reply'] + 1}"
+            else:
+                last = self.store.one("SELECT event_id FROM messages WHERE subject=? AND direction='in' ORDER BY seq DESC "
+                                      "LIMIT 1", subject)
+                base = f"send:{subject}:reply:{trigger.get('event_id') or (last or {}).get('event_id', 'none')}"
+            return self.outbox.free_key(base), "send_message", {
+                **stored, "to": action.to, "subject": action.subject, "body": action.body, "thread": person["thread"],
+                "message_kind": mk, "template": action.template, "product": action.product, "claims": action.claims}
+        if name == "book_call":
+            product = registry.current(self.store, "product", action.product) if action.product else None
+            title = f"Call: {(product or {}).get('name', 'introduction')} with {person['name'] or subject}"
+            return self.outbox.free_key(f"book:{subject}:{person['calls_booked'] + 1}"), "book_call", {
+                **stored, "at": iso(action.at), "minutes": action.minutes, "attendee": person["address"], "title": title}
+        if name == "order_pilot":
+            product = extra["product_entry"]
+            order_id = f"pilot-{person['company']}-v{product['version']}"
+            return f"order:{person['company']}:{product['id']}:v{product['version']}", "order_pilot", {
+                **stored, "product": product["id"], "order_id": order_id,
+                "order": {"kind": "new_product", "client_name": person["company"],
+                          "request_text": action.order["request_text"],
+                          "units": action.order["units"], "attendee": person["address"],
+                          "title": f"{product['name']} pilot"}}
+        if name in ("report_to_owner", "ask_owner"):
+            args = json.loads(action.body)
+            digest = hashlib.sha256(action.body.encode()).hexdigest()[:12]
+            if name == "report_to_owner":
+                return f"report:{trigger.get('key', 'adhoc')}:{digest}", "notify_owner", {**stored, **args}
+            return f"ask:{digest}", "ask_owner", {**stored, **args}
+        raise Refusal(f"no effect {name}")
+
+    # --- the owner's decisions -----------------------------------------------------------------------------------------
+
+    async def decided(self, decision: dict) -> dict:
+        """An owner's (or stand-in's) decision on a waiting action. The policy is asked again with the approval: only
+        an approval of this exact content releases it, and a rule that now forbids it still wins."""
+        row = self.outbox.waiting_for(decision["key"])
+        tracer = self.tracer(f"decision-{decision['key'][:12]}")
+        if row is None:
+            tracer.step(trigger="owner.decision", agent="executor", outcome="ignored",
+                        reason=f"no waiting action for {decision['key']}")
+            return {"state": "ignored"}
+        action = action_from(row["payload"]["action"])
+        record = registry.agent(self.store, row["agent"].split("@")[0])
+        self.store.execute("INSERT INTO approvals_log (action_key, template, decision, by, at) VALUES (?, ?, ?, ?, ?)",
+                           decision["key"], action.template, decision["decision"], decision["by"], self.clock.iso())
+        if decision["decision"] == "refused":
+            with self.store.tx():
+                self.outbox.set(row["key"], state="refused", error=f"refused by {decision['by']}: {decision.get('note', '')}")
+                self.store.execute("UPDATE pilots SET state='refused', updated_at=? WHERE order_id=?", self.clock.iso(),
+                                   row["payload"].get("order_id", ""))
+            tracer.step(trigger="owner.decision", agent=row["agent"], subject=row["subject"], outcome="refused_by_owner",
+                        proposed_action=_summary(action), decision="refused", reason=decision.get("note", ""))
+            return {"state": "refused", "key": row["key"]}
+        payload = dict(row["payload"])
+        if decision["decision"] == "edited" and decision.get("edited"):
+            for k in ("subject", "body", "claims", "at", "minutes"):
+                if k in decision["edited"]:
+                    setattr(action, k, parse(decision["edited"][k]) if k == "at" else decision["edited"][k])
+                    payload[k] = decision["edited"][k]
+            payload["action"] = action_dict(action)
+        approval = {"key": action.key(), "by": decision["by"], "decision": "approved"}
+        d = policy.decide(action, record, self.facts(action, approval=approval))
+        if not d.may_run():
+            still = d.tier == "approve"                     # e.g. the stand-in may not approve this: it keeps waiting
+            if not still:
+                self.outbox.set(row["key"], state="refused", error="; ".join(d.reasons))
+            tracer.step(trigger="owner.decision", agent=row["agent"], subject=row["subject"],
+                        outcome="still_waiting" if still else "refused_on_recheck", proposed_action=_summary(action),
+                        tier=d.tier, decision=decision["decision"], reason=d.reason)
+            return {"state": "waiting" if still else "refused", "key": row["key"], "reasons": d.reasons}
+        with self.store.tx():
+            self.outbox.set(row["key"], state="pending", payload=payload, action_key=action.key())
+        tracer.step(trigger="owner.decision", agent=row["agent"], subject=row["subject"], outcome="released",
+                    proposed_action=_summary(action), tier=d.tier, decision=decision["decision"],
+                    reason=f"{decision['decision']} by {decision['by']}")
+        return {"state": "pending", "key": row["key"]}

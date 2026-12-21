@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opagent.local/schemas/agent.schema.json",
+  "title": "Agent",
+  "description": "One agent of the system as data (brief, Appendix A). Every agent is run by the one executor (opagent/executor.py): it loads this record at its live version, builds the context from `context_recipe`, calls the model on `model.route` with the listed tools, and sends every proposed action through the policy at the tool's tier. An agent may extend an abstract base and change only what differs; a base's `exclude` and `evals` can be added to, never removed, and the hard stops are in code, where no record can remove them.",
+  "type": "object",
+  "required": ["id", "version", "lineage"],
+  "additionalProperties": false,
+  "$defs": {
+    "tier": {"enum": ["act", "act_notify", "approve", "never"]},
+    "scope": {"enum": ["prospect", "work", "business"]},
+    "tool": {
+      "type": "object",
+      "required": ["name", "tier"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"enum": ["search_directory", "free_slots", "order_status", "pipeline_totals",
+                          "write_memory", "record_fit", "set_status", "schedule_followup", "close_commitment",
+                          "add_referral", "forget_person",
+                          "send_message", "book_call", "order_pilot", "report_to_owner", "ask_owner"]},
+        "tier": {"$ref": "#/$defs/tier"},
+        "trust": {
+          "type": "object", "required": ["after_clean_approvals", "then"], "additionalProperties": false,
+          "description": "The trust ladder (R7): after this many approvals of a template in a row without an edit, the tool runs at `then`. A message with a price never earns trust (R5).",
+          "properties": {"after_clean_approvals": {"type": "integer", "minimum": 1}, "then": {"$ref": "#/$defs/tier"}}
+        },
+        "scopes": {"type": "array", "items": {"$ref": "#/$defs/scope"}, "description": "write_memory: the scopes it may write"}
+      }
+    }
+  },
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "version": {"type": "integer", "minimum": 1},
+    "abstract": {"type": "boolean", "description": "A base other records extend; never run itself"},
+    "extends": {"type": "string"},
+    "role": {"type": "string"},
+    "goal_measure": {"type": "string", "description": "The owner's measure this agent serves (owner.goal.measure or a step toward it)"},
+    "instructions": {"type": "string", "pattern": "^prompts/[a-z0-9-]+\\.md$", "description": "A template under prompts/; the executor fills its {slots} from the owner entry"},
+    "model": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "route": {"type": "string", "description": "A route in config/models.yaml"},
+        "max_tokens_step": {"type": "integer", "minimum": 200},
+        "cost_cap_day_usd": {"type": "number", "exclusiveMinimum": 0},
+        "cost_cap_run_usd": {"type": "number", "exclusiveMinimum": 0},
+        "max_turns": {"type": "integer", "minimum": 1, "maximum": 12}
+      }
+    },
+    "tools": {"type": "array", "items": {"$ref": "#/$defs/tool"}},
+    "context_recipe": {"$ref": "context_recipe.schema.json"},
+    "memory": {
+      "type": "object", "required": ["reads", "writes"], "additionalProperties": false,
+      "properties": {"reads": {"type": "array", "items": {"$ref": "#/$defs/scope"}},
+                     "writes": {"type": "array", "items": {"$ref": "#/$defs/scope"}}}
+    },
+    "triggers": {
+      "type": "array",
+      "items": {"enum": ["prospect.new", "prospect.qualified", "followup.due", "reply.received", "pilot.signed",
+                         "order.status", "commitment.due", "week.start", "week.end", "owner.answer"]}
+    },
+    "skills": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9-]+$"}, "description": "Files under skills/ loaded when their `when` pattern matches"},
+    "evals": {"type": "array", "items": {"type": "string"}},
+    "lineage": {"$ref": "product.schema.json#/$defs/lineage"}
+  }
+}

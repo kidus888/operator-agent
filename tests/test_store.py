@@ -80,14 +80,16 @@ with s.tx():
 def seeded(store):
     clock = VirtualClock(store, start="2026-12-25T06:00:00Z")
     added = registry.seed_store(store, clock=clock)
-    assert added == ["owner:developer v1", "product:delivery-harness v1", "product:spec-clinic v1"]
+    assert added == ["owner:developer v1", "product:delivery-harness v1", "product:spec-clinic v1"] + \
+        [f"agent:{a} v1" for a in sorted(registry.load().agents)]
     return store, clock
 
 
 def test_seeding_twice_adds_nothing(seeded):
     store, _ = seeded
     assert registry.seed_store(store) == []
-    assert registry.versions_used(store) == {"owner:developer": 1, "product:delivery-harness": 1, "product:spec-clinic": 1}
+    assert registry.versions_used(store) == {"owner:developer": 1, "product:delivery-harness": 1, "product:spec-clinic": 1,
+                                             **{f"agent:{a}": 1 for a in registry.load().agents}}
 
 
 def test_an_owner_price_change_appends_a_version_and_marks_the_old_one_replaced(seeded):
@@ -107,7 +109,8 @@ def test_an_owner_price_change_appends_a_version_and_marks_the_old_one_replaced(
     assert registry.versions_used(store, ("product", "delivery-harness"), ("owner", "developer")) == \
         {"product:delivery-harness": 2, "owner:developer": 1}
     rows = mirror_rows(store, "registry")
-    assert [(r["id"], r["version"]) for r in rows][-1] == ("delivery-harness", 2) and len(rows) == 4
+    assert [(r["id"], r["version"]) for r in rows][-1] == ("delivery-harness", 2)
+    assert len(rows) == 4 + len(registry.load().agents)          # the seed's entries, then the one change
 
     back = registry.rollback(store, "product", "delivery-harness", 1, by="owner", why="kept the old rate", clock=clock)
     assert back["version"] == 3 and back["offer"]["price"] == 350

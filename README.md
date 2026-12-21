@@ -10,8 +10,10 @@ registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated f
 the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
 records, every call metered, R12's caps checked before each call; and T5, the safety core: every action's policy
 tier, the claims check, and untrusted text; T6, the ports every outside effect goes through, a local sandbox
-world, and the two delivery channels; and T7, memory in three scopes (replaced with lineage, forgotten on request),
-commitments as rows, and each agent's context built fresh from its recipe with a manifest. The plan, the brief and notes on Sim Hours are kept privately
+world, and the two delivery channels; T7, memory in three scopes (replaced with lineage, forgotten on request),
+commitments as rows, and each agent's context built fresh from its recipe with a manifest; and T8, the agents as
+registry records ([AGENTS.md](AGENTS.md)), the one executor that runs them all, the dispatcher, the inbox and the
+outbox: one prospect goes from new to a booked call on the local sandbox. The plan, the brief and notes on Sim Hours are kept privately
 in `docs/` (not published).
 
 ## Layout so far
@@ -23,7 +25,7 @@ in `docs/` (not published).
 | `opagent/store.py` | SQLite in WAL mode: transactions, numbered migrations, and JSONL mirrors written only after commit |
 | `opagent/clock.py` | The virtual clock (never goes back, survives a restart) and the owner's business days and call windows |
 | `opagent/trace.py` | One JSONL row per step, with credentials hidden by key and by shape |
-| `OFFER.md`, `RULES.md` | Generated from the registry by `scripts/render.py`; a test fails if they differ from it |
+| `OFFER.md`, `RULES.md`, `AGENTS.md` | Generated from the registry by `scripts/render.py`; a test fails if they differ from it |
 | `opagent/llm.py` | Model calls: streamed, metered, a backup chain, the route an agent record names, the kill switch |
 | `opagent/policy.py` | Every action's tier before it runs (act, act and notify, wait for the owner, never): hard stops in code, the owner's rules as gates, approvals |
 | `opagent/claims.py` | What a message may say: cited claims must exist, every figure must come from the registry, a small model checks the rest |
@@ -35,12 +37,18 @@ in `docs/` (not published).
 | `opagent/memory.py` | Memory in three scopes (prospect, work, business), each entry with its source and what replaced it; never a price, discount or approval; `forget` erases a person and keeps only a keyed hash of their address; commitments as rows |
 | `opagent/context.py` | Each agent's context from its recipe: the registry read fresh every step, one subject only, budgets cut by whole facts, long threads summarized, commitments and contact status never summarized, a manifest of what went in |
 | `registry/schemas/context_recipe.schema.json` | The context recipe: sections (source, form, token budget) and what is excluded |
+| `registry/agents/`, `prompts/`, `skills/` | The agents as records (a base and seven agents: lead, research, outreach, conversation, pilot, and solo for the ablation), their instruction templates, and know-how loaded when a message calls for it |
+| `opagent/executor.py` | The one loop that runs every agent: lease, record, context, model, each proposed action through the policy, outbox or approval, trace and checkpoint after every turn |
+| `opagent/tools.py` | The tools as data: lookups, internal changes and effects, each with its argument schema; the model never chooses an address, a price or an order id |
+| `opagent/dispatch.py`, `opagent/inbox.py` | Events start work, routed by each record's triggers; mail, the owner's decisions and commands come in once each |
+| `opagent/outbox.py` | Every outside effect as a row under a business key, carried out once; its consequences land in our records in one transaction |
+| `opagent/people.py` | The pipeline of record: each person's stage, counts and dates in one place |
 | `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
-| `tests/stub_model.py` | A scripted OpenAI-compatible model, so everything runs offline in tests |
+| `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
 | `scripts/check_evidence.py` | Every claim's source must exist at its commit, and the commit must be pushed |
 | `notes/routing.md` | Which model serves each route, and the measurement behind thinking on for messages to prospects |
 | `scripts/measure_thinking.py` | Thinking on or off for short sales messages: 10 drafts each way, same checks ([notes/routing.md](notes/routing.md)) |

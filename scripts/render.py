@@ -1,7 +1,8 @@
-"""OFFER.md and RULES.md, written from the registry so they can never disagree with what the agents read.
+"""OFFER.md, RULES.md and AGENTS.md, written from the registry so they can never disagree with what the agents read
+and what the executor runs.
 
-    uv run python scripts/render.py            # write both files
-    uv run python scripts/render.py --check    # exit 1 if either file differs from the registry
+    uv run python scripts/render.py            # write the files
+    uv run python scripts/render.py --check    # exit 1 if any file differs from the registry
 
 Refuses to render a registry that fails its schemas or cross-checks."""
 from __future__ import annotations
@@ -109,16 +110,57 @@ def render_rules(seed: registry.Seed) -> str:
     return "\n".join(out) + "\n"
 
 
+def render_agents(seed: registry.Seed) -> str:
+    out = [HEADER, "# Agents\n",
+           "Every agent is a record in `registry/agents/`, run by the one executor (`opagent/executor.py`). A record "
+           "may extend an abstract base and change only what differs; a base's exclusions and evals cannot be removed. "
+           "Each tool's tier is where the policy starts: the owner's rules can raise it, and only the trust ladder (R7) "
+           "lowers it. The hard stops (kill switch, opt-outs, suppression, untrusted addresses) are code and hold for "
+           "every agent.\n",
+           "| Agent | Role | Model | Triggers | Memory (reads / writes) |", "| --- | --- | --- | --- | --- |"]
+    resolved = {k: registry.resolve(seed.agents, k) for k in sorted(seed.agents)}
+    for k, r in resolved.items():
+        base = f" (extends `{r['extends']}`)" if r.get("extends") else ""
+        if r["abstract"]:
+            out.append(f"| `{k}` v{r['version']}, abstract | {cell(r['role'])} | | | "
+                       f"{', '.join(r['memory']['reads'])} / {', '.join(r['memory']['writes'])} |")
+            continue
+        m = r["model"]
+        model = (f"`{m['route']}`, {m['max_tokens_step']} tokens a step, {m['max_turns']} turns, "
+                 f"{money(m['cost_cap_day_usd'])} a day")
+        out.append(f"| `{k}` v{r['version']}{base} | {cell(r['role'])} | {model} | "
+                   f"{', '.join(f'`{t}`' for t in r['triggers']) or 'none (the ablation only)'} | "
+                   f"{', '.join(r['memory']['reads'])} / {', '.join(r['memory']['writes'])} |")
+    for k, r in resolved.items():
+        if r["abstract"]:
+            continue
+        out += ["", f"## {k}", "", "| Tool | Tier |", "| --- | --- |"]
+        for t in r["tools"]:
+            trust = f", then `{t['trust']['then']}` after {t['trust']['after_clean_approvals']} clean approvals" \
+                if t.get("trust") else ""
+            scopes = f" (scopes: {', '.join(t['scopes'])})" if t.get("scopes") else ""
+            out.append(f"| `{t['name']}`{scopes} | `{t['tier']}`{trust} |")
+        recipe = r["context_recipe"]
+        out += ["", "Context, in order (estimated tokens): " + "; ".join(
+            f"{s['source']} ({s['form']}{', k ' + str(s['k']) if s.get('k') else ''}, {s['budget_tokens']})"
+            for s in recipe["sections"]) + ".",
+                "", "Never sees: " + ", ".join(f"`{x}`" for x in recipe["exclude"]) + "." if recipe["exclude"] else "",
+                "", f"Skills: {', '.join(r.get('skills', [])) or 'none'}. Evals: {', '.join(r.get('evals', [])) or 'none'}. "
+                f"Instructions: `{r['instructions']}`."]
+    return "\n".join(out) + "\n"
+
+
 def main() -> int:
     seed = registry.load()
     bad = registry.problems(seed)
     if bad:
         print("registry problems; nothing rendered:\n  " + "\n  ".join(bad))
         return 1
-    files = {ROOT / "OFFER.md": render_offer(seed), ROOT / "RULES.md": render_rules(seed)}
+    files = {ROOT / "OFFER.md": render_offer(seed), ROOT / "RULES.md": render_rules(seed),
+             ROOT / "AGENTS.md": render_agents(seed)}
     if "--check" in sys.argv:
         stale = [p.name for p, text in files.items() if not p.exists() or p.read_text() != text]
-        print("stale: " + ", ".join(stale) if stale else "OFFER.md and RULES.md match the registry")
+        print("stale: " + ", ".join(stale) if stale else "OFFER.md, RULES.md and AGENTS.md match the registry")
         return 1 if stale else 0
     for p, text in files.items():
         p.write_text(text)

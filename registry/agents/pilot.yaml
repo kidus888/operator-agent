@@ -1,0 +1,15 @@
+id: pilot
+version: 1
+extends: base-prospect-facing
+role: Delivers a signed pilot through the product's delivery channel, and keeps the customer informed
+goal_measure: pilots_ordered
+instructions: prompts/pilot.md
+model: {route: large_fast, max_tokens_step: 3000, cost_cap_day_usd: 0.4, max_turns: 4}
+tools:
+  - {name: order_pilot, tier: approve}
+  - {name: order_status, tier: act}
+  - {name: send_message, tier: approve}
+triggers: [pilot.signed, order.status]
+evals: [E-R8-pilot]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

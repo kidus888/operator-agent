@@ -53,10 +53,12 @@ FORMS = {
     "consent": {"status"},
     "thread": {"last_k_verbatim+summary"},
     "commitments": {"all_open"},
+    "pipeline": {"totals"},
+    "skills": {"matched"},
 }
 STABLE = ("instructions", "offer", "owner", "lessons")          # the same for every subject: the system prompt
 SCOPE_OF = {"offer": "business", "owner": "business", "lessons": "business", "prospect_file": "prospect",
-            "consent": "prospect", "thread": "work", "commitments": "work"}
+            "consent": "prospect", "thread": "work", "commitments": "work", "pipeline": "work"}
 HEADINGS = {
     "instructions": "Your instructions",
     "offer": "The offer (from the registry, current version: the only prices, terms and claims you may state)",
@@ -66,7 +68,10 @@ HEADINGS = {
     "consent": "Contact status",
     "thread": "The thread",
     "commitments": "Open commitments (kept until done; never summarized away)",
+    "pipeline": "The pipeline (totals and stalls; no messages)",
+    "skills": "Know-how for this situation",
 }
+SLOTS = re.compile(r"\{(owner_name|signature|call_minutes|goal)\}")
 STALE = "[an earlier figure, removed: current prices are in the offer]"
 
 
@@ -135,11 +140,11 @@ class Context:
 
 
 class Assembler:
-    def __init__(self, store, memory, clock, *, owner_id: str, models=None, run=None, root: Path = ROOT):
+    def __init__(self, store, memory, clock, *, owner_id: str, models=None, run=None, root: Path = ROOT, people=None):
         """`models`, `run`: for summarizing long threads (the small route); without them a thread's older messages
-        are listed by date instead."""
+        are listed by date instead. `people`: the pipeline of record, for the `pipeline` source."""
         self.store, self.memory, self.clock, self.owner_id = store, memory, clock, owner_id
-        self.models, self.run, self.root = models, run, root
+        self.models, self.run, self.root, self.people = models, run, root, people
 
     def _owner(self) -> dict:
         owner = registry.current(self.store, "owner", self.owner_id)
@@ -164,6 +169,7 @@ class Assembler:
             raise ContextError("this recipe reads about one subject; none was given")
         parts: dict[str, list[str]] = {"system": [], "user": []}
         manifest = []
+        record = {**record, "_task": task}                       # skills match the task too
         for i, sec in enumerate(recipe["sections"]):
             heading = f"## {HEADINGS[sec['source']]}\n"
             room = {**sec, "budget_tokens": sec["budget_tokens"] - estimate(heading)}   # the heading counts too
@@ -185,11 +191,18 @@ class Assembler:
     # --- stable sources -------------------------------------------------------------------------------------------
 
     async def _src_instructions(self, sec, subject, thread, record) -> Part:
+        """The record's template, its {slots} filled from the owner entry."""
         text = record.get("instructions", "")
         path = self.root / text if text.endswith(".md") else None
+        ref = text if path and path.is_file() else f"{record.get('id', '?')}@{record.get('version', '?')}"
         if path and path.is_file():
-            return Part(path.read_text(encoding="utf-8"), refs=[text])
-        return Part(text, refs=[f"{record.get('id', '?')}@{record.get('version', '?')}"])
+            text = path.read_text(encoding="utf-8")
+        o = self._owner()
+        slots = {"owner_name": o["name"], "signature": o["voice"]["signature"],
+                 "call_minutes": str(o["availability"]["call_minutes"]),
+                 "goal": f"{o['goal']['measure']} = {o['goal']['target']} in {o['goal'].get('period', 'the sales week')}"}
+        return Part(SLOTS.sub(lambda m: slots[m.group(1)], text), refs=[ref],
+                    versions={f"owner:{o['id']}": o["version"]})
 
     async def _src_offer(self, sec, subject, thread, record) -> Part:
         wanted = sec.get("products")
@@ -241,6 +254,39 @@ class Assembler:
                 return Part(text, refs=[str(e["id"]) for e in entries], trimmed=dropped)
             entries = entries[1:]                                    # the oldest whole note goes first
             dropped += 1
+
+    async def _src_pipeline(self, sec, subject, thread, record) -> Part:
+        if self.people is None:
+            raise ContextError("the pipeline source needs the pipeline of record (Assembler(people=...))")
+        totals = self.people.totals(self._owner())
+        lines = [f"Goal: {totals['goal']} = {totals['target']}; so far: calls booked {totals['calls_booked']}, "
+                 f"pilots ordered {totals['pilots_ordered']}.",
+                 f"People: {totals['people']}; by stage: " + ", ".join(f"{k} {v}" for k, v in sorted(totals['by_stage'].items())) + ".",
+                 f"Waiting for the owner: {totals['waiting_for_owner']}.",
+                 f"Contacted with no reply for 5 business days or more: {len(totals['stalled_5_business_days'])}"
+                 + (f" ({', '.join(totals['stalled_5_business_days'])})" if totals["stalled_5_business_days"] else "") + "."]
+        overdue = self.memory.overdue()
+        lines.append(f"Overdue commitments: {len(overdue)}.")
+        return Part("\n".join(lines), refs=["people", "outbox", "commitments"])
+
+    async def _src_skills(self, sec, subject, thread, record) -> Part:
+        """Each skill of the record whose `when` pattern matches the latest message from them or the task."""
+        latest = [m for m in self.memory.thread(subject, thread) if m["direction"] == "in"][-1:] if subject else []
+        text = " ".join([latest[0]["body"] or ""] if latest else []) + " " + record.get("_task", "")
+        found, refs = [], []
+        for name in record.get("skills", []):
+            path = self.root / "skills" / f"{name}.md"
+            if not path.is_file():
+                continue
+            first, _, body = path.read_text(encoding="utf-8").partition("\n")
+            when = first.removeprefix("when:").strip()
+            if when and re.search(when, text, re.I):
+                found.append(body.strip())
+                refs.append(name)
+        while len(found) > 1 and estimate("\n\n".join(found)) > sec["budget_tokens"]:
+            found.pop()
+            refs.pop()
+        return Part("\n\n".join(found) or "None needed now.", refs=refs)
 
     async def _src_consent(self, sec, subject, thread, record) -> Part:
         e = self.memory.entry("prospect", subject, "contact_status")
@@ -375,7 +421,8 @@ def _fit(text: str, room: int) -> str:
 def _render_product(p: dict, level: int) -> str:
     """level 0: everything; 1: without the objections; 2: without objections and fit signs."""
     d, o = p["delivers"], p["offer"]
-    lines = [f"### {p['name']} ({p['id']} v{p['version']})", f"Outcome: {d['outcome']}", f"For: {d['for']}"]
+    lines = [f"### {p['name']} (product id `{p['id']}`, version {p['version']})", f"Outcome: {d['outcome']}",
+             f"For: {d['for']}"]
     if level < 2:
         lines.append("Fit signs: " + "; ".join(d["fit_signs"]) + ".")
         if d.get("not_a_fit"):

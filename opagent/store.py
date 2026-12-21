@@ -1,7 +1,7 @@
 """The state store: one SQLite file in WAL mode, changed only inside transactions.
 
 Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table; T4: spend;
-T7: memory); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
+T7: memory; T8: people, outbox, runs and events); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
 state change and the action it implies are written together or not at all (the outbox, T9, depends on it).
 
 Durability: WAL with synchronous=FULL, so a committed transaction survives the process being killed (`kill -9`) and
@@ -129,6 +129,129 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             at            TEXT NOT NULL,
             why           TEXT NOT NULL,
             erased        INTEGER NOT NULL DEFAULT 0
+        );
+    """),
+    (4, "T8: people, the outbox, runs, leases, events, timers, inbound mail, pilots, approvals", """
+        -- The pipeline of record: one row per person, the only place their stage and contact counts live (S4).
+        CREATE TABLE people (
+            id                    TEXT PRIMARY KEY,
+            company               TEXT NOT NULL,
+            name                  TEXT,              -- NULL once forgotten
+            role                  TEXT,
+            address               TEXT,              -- lowercased; NULL once forgotten
+            address_source        TEXT NOT NULL,     -- JSON {kind: directory | sender | referral, event}
+            stage                 TEXT NOT NULL,     -- new | qualified | unfit | contacted | replied | call_booked | pilot_agreed | pilot_ordered | declined | opted_out | forgotten
+            product               TEXT,
+            fit_score             REAL,
+            fit_reasons           TEXT,              -- JSON list
+            thread                TEXT,              -- the mail thread with them
+            first_messages        INTEGER NOT NULL DEFAULT 0,
+            followups_since_reply INTEGER NOT NULL DEFAULT 0,
+            calls_booked          INTEGER NOT NULL DEFAULT 0,
+            last_sent_at          TEXT,
+            last_inbound_at       TEXT,
+            declined_at           TEXT,
+            referred_by           TEXT,
+            created_at            TEXT NOT NULL,
+            updated_at            TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX people_address ON people (address) WHERE address IS NOT NULL;
+        CREATE INDEX people_company ON people (company);
+        -- Every effect outside the system, written in the same transaction as the state change that implies it.
+        CREATE TABLE outbox (
+            id          INTEGER PRIMARY KEY,
+            key         TEXT NOT NULL UNIQUE,        -- from business ids, never a run or an attempt
+            kind        TEXT NOT NULL,               -- send_message | book_call | order_pilot | approval_request | notify_owner | ask_owner | pipeline
+            state       TEXT NOT NULL,               -- waiting (for the owner) | pending | sending | done | failed | refused
+            action_key  TEXT,                        -- policy.Action.key(): what an approval approves
+            payload     TEXT NOT NULL,               -- JSON
+            agent       TEXT,
+            run_id      TEXT,
+            subject     TEXT,
+            tier        TEXT,
+            reasons     TEXT,
+            result      TEXT,
+            error       TEXT,
+            attempts    INTEGER NOT NULL DEFAULT 0,
+            created_at  TEXT NOT NULL,
+            updated_at  TEXT NOT NULL
+        );
+        CREATE INDEX outbox_state ON outbox (state, id);
+        CREATE INDEX outbox_action ON outbox (action_key);
+        -- One row per run of an agent; `checkpoint` is rewritten after every step, so a run resumes where it stopped.
+        CREATE TABLE runs (
+            run_id         TEXT PRIMARY KEY,
+            agent          TEXT NOT NULL,
+            agent_version  INTEGER NOT NULL,
+            subject        TEXT,
+            trigger        TEXT NOT NULL,            -- JSON: the event that started it
+            state          TEXT NOT NULL,            -- running | done | stopped | failed | busy
+            turn           INTEGER NOT NULL DEFAULT 0,
+            checkpoint     TEXT NOT NULL,            -- JSON
+            stop_reason    TEXT,
+            started_at     TEXT NOT NULL,
+            updated_at     TEXT NOT NULL
+        );
+        -- One agent at a time per subject (S4).
+        CREATE TABLE leases (
+            subject     TEXT PRIMARY KEY,
+            run_id      TEXT NOT NULL,
+            agent       TEXT NOT NULL,
+            until       REAL NOT NULL              -- wall clock: a run that died lets go when this passes
+        );
+        -- What starts work: replies, new prospects, decisions, timers. Handled in order, each once.
+        CREATE TABLE events (
+            id          INTEGER PRIMARY KEY,
+            key         TEXT NOT NULL UNIQUE,
+            kind        TEXT NOT NULL,
+            subject     TEXT,
+            payload     TEXT NOT NULL,             -- JSON
+            state       TEXT NOT NULL,             -- pending | done | skipped
+            at          TEXT NOT NULL,
+            handled_at  TEXT,
+            note        TEXT
+        );
+        CREATE INDEX events_pending ON events (state, id);
+        -- Timers in virtual time: follow-ups, order polls, commitments falling due (the scheduler, T9, fires them).
+        CREATE TABLE timers (
+            key         TEXT PRIMARY KEY,
+            kind        TEXT NOT NULL,             -- the event kind it raises
+            subject     TEXT,
+            due_at      TEXT NOT NULL,
+            payload     TEXT NOT NULL,
+            state       TEXT NOT NULL DEFAULT 'pending',   -- pending | fired | cancelled
+            created_at  TEXT NOT NULL
+        );
+        CREATE INDEX timers_due ON timers (state, due_at);
+        -- Each inbound message once, with what the injection check found.
+        CREATE TABLE inbound (
+            event_id    TEXT PRIMARY KEY,
+            subject     TEXT,
+            flagged     INTEGER NOT NULL DEFAULT 0,
+            signals     TEXT,                      -- JSON list
+            model       TEXT,                      -- the model's verdict, when it was asked
+            at          TEXT NOT NULL
+        );
+        CREATE TABLE pilots (
+            order_id    TEXT PRIMARY KEY,
+            product     TEXT NOT NULL,
+            company     TEXT NOT NULL,
+            person      TEXT NOT NULL,
+            channel     TEXT NOT NULL,
+            state       TEXT NOT NULL,             -- waiting | placed | the channel's own states | done | failed
+            units       INTEGER,
+            placed_at   TEXT,
+            updated_at  TEXT NOT NULL,
+            note        TEXT
+        );
+        -- The owner's decisions, for the trust ladder (R7): approvals in a row without an edit, per template.
+        CREATE TABLE approvals_log (
+            id          INTEGER PRIMARY KEY,
+            action_key  TEXT NOT NULL,
+            template    TEXT,
+            decision    TEXT NOT NULL,
+            by          TEXT NOT NULL,
+            at          TEXT NOT NULL
         );
     """),
 ]

@@ -39,9 +39,10 @@ def scrub(value: Any, key: str = "") -> Any:
 
 
 class Tracer:
-    def __init__(self, directory: str | Path, run_id: str, clock):
+    def __init__(self, directory: str | Path, run_id: str, clock, *, file: str | None = None):
+        """Rows go to `<directory>/<file>`, or `<directory>/<run_id>.jsonl`; many runs may share one file."""
         self.run_id, self.clock = run_id, clock
-        self.path = Path(directory) / f"{run_id}.jsonl"
+        self.path = Path(directory) / (file or f"{run_id}.jsonl")
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def step(self, *, trigger: str, agent: str, outcome: str, reason: str = "", parent: str | None = None,

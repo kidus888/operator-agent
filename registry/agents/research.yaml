@@ -1,0 +1,20 @@
+id: research
+version: 1
+extends: base-prospect-facing
+role: Qualifies a company and person against a product's fit signs, and writes down the facts with their source
+goal_measure: qualified_calls_booked
+instructions: prompts/research.md
+model: {route: large_fast, max_tokens_step: 2500, cost_cap_day_usd: 0.4, max_turns: 3}
+tools:
+  - {name: search_directory, tier: act}
+  - {name: record_fit, tier: act}
+context_recipe:
+  sections:
+    - {source: instructions, form: text, budget_tokens: 900}
+    - {source: offer, form: product_entries, budget_tokens: 2000}
+    - {source: prospect_file, form: fields, budget_tokens: 1200}
+  exclude: [thread]
+triggers: [prospect.new]
+evals: [E-R2-fit]
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "T8: first version"}

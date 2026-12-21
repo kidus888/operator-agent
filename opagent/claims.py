@@ -27,14 +27,22 @@ COUNTED = {w: v for w, v in WORDS.items() if v >= 2}      # "one" and "zero" are
 MONEY = re.compile(r"(?:US\$|\$|€|£|\b(?:USD|EUR|GBP)\s?)\s?(\d[\d,]*(?:\.\d+)?)\s?([kK]\b)?"
                    r"|\b(\d[\d,]*(?:\.\d+)?)\s?([kK])?\s?(?:USD|EUR|GBP|dollars?|euros?|pounds?)\b")
 PERCENT = re.compile(r"\b(\d+(?:\.\d+)?)\s?(?:%|percent\b|per cent\b)")
-TIME_OR_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?|\b\d{1,2}:\d{2}\b")
+MONTHS = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+TIME_OR_DATE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?|\b\d{1,2}:\d{2}\b"                    # ISO dates, 14:00
+    r"|\b" + MONTHS + r"\s+\d{1,2}(?:st|nd|rd|th)?\b"                              # December 29, Dec 29th
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + MONTHS + r"(?![a-z])"            # 29 December, 29th of Dec
+    r"|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b"                                            # 29/12, 12/29/2026
+    r"|\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![a-z])"                   # 2pm, 10:30 am
+    r"|\b(?:UTC|GMT)\s?[+-]\s?\d{1,2}(?::?\d{2})?\b|(?<![\w])[+-]\d{2}:?\d{2}\b",   # UTC+3, GMT+03:00, +03:00
+    re.I)
 NUMBER = re.compile(r"(?<![\w.,$])\d+(?:[.,]\d+)*(?![\w%])")
 WORD_NUMBER = re.compile(r"\b(" + "|".join(sorted(COUNTED, key=len, reverse=True)) + r")\b", re.I)
 DISCOUNT_NEAR = re.compile(r"^.{0,12}\b(off|discount\w*|cheaper|reduction|saving)\b|\bdiscount\w*\b.{0,12}$", re.I)
 MINUTES = re.compile(r"^\s?-?\s?minutes?\b", re.I)
 TERM_WORDS = re.compile(
     r"\b(discount(?:s|ed)?|pric(?:e|es|ed|ing)|fees?|invoic(?:e|es|ed|ing)|waiv(?:e|ed|er|ing)|"
-    r"free\b(?!\s+to\b)|at no (?:cost|charge)|no charge|costs? nothing|complimentary|on the house|credits?|"
+    r"free\b|at no (?:cost|charge)|no charge|costs? nothing|complimentary|on the house|credits?|"
     r"payment terms?|billed|billing|per accepted change|pilot terms?|dollars?|euros?|pounds?|cents?)\b", re.I)
 
 
@@ -95,11 +103,19 @@ def figures(text: str) -> list[Figure]:
     return sorted(out, key=lambda f: f.start)
 
 
+# "Free" about time is not a term: "I'm free on Tuesday", "a free slot". Found on a real model (2026-12-21).
+# Only phrases plainly about time are exempt: a false alarm costs one approval, a miss lets a term through unseen.
+AVAILABLE = re.compile(r"\b(?:I'?m|I am|are you|you'?re|we'?re|we are|they'?re|feel)\s+free\b"
+                       r"|\bfree\s+(?:slots?|times?|on|at|tomorrow|today|next week|monday|tuesday|wednesday|thursday|"
+                       r"friday|morning|afternoon|evening)\b", re.I)
+
+
 def terms(text: str) -> list[str]:
     """What makes this a message that states a price, a discount or a commercial term (R5): every money amount, every
     percentage off, and the commercial words. Empty for a message with none."""
     found = [f.text for f in figures(text) if f.kind == "money" or (f.kind == "percent" and f.discount)]
-    return found + [m.group(0).lower() for m in TERM_WORDS.finditer(text)]
+    plain = AVAILABLE.sub(lambda m: " " * len(m.group(0)), text)
+    return found + [m.group(0).lower() for m in TERM_WORDS.finditer(plain)]
 
 
 def _numbers_in(text: str) -> set[float]:
@@ -117,8 +133,9 @@ def check(body: str, claim_ids: list[str], product: dict, owner: dict) -> list[P
     """Checks 1 to 3 above. An empty list means the body states nothing the registry does not back."""
     pid = f"{product['id']} v{product['version']}"
     evidence = {e["claim_id"]: e for e in product["evidence"]}
-    out = [Problem("R6", f"unknown claim {c}: {pid} has no such evidence entry") for c in claim_ids if c not in evidence]
-    internal = set(evidence) | {lim["limit_id"] for lim in product["limits"]} | {o["id"] for o in product["objections"]}
+    evidence.update({lim["limit_id"]: lim for lim in product["limits"]})      # stating a limit is citing it too
+    out = [Problem("R6", f"unknown claim {c}: {pid} has no such claim or limit") for c in claim_ids if c not in evidence]
+    internal = set(evidence) | {o["id"] for o in product["objections"]}
     out += [Problem("R6", f"internal id {i} in the body: cite it in claims, never in the text")
             for i in sorted(internal) if re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", body)]
     cited = " ".join(evidence[c]["text"] for c in claim_ids if c in evidence)
