@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opagent.local/schemas/owner.schema.json",
+  "title": "Owner",
+  "description": "Who the agents work for: their goal and its measure, what they approve, when they can take calls, who stands in, how messages in their name sound, and their rules.",
+  "type": "object",
+  "required": ["id", "version", "name", "goal", "approves", "availability", "voice", "rules", "lineage"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "version": {"type": "integer", "minimum": 1},
+    "name": {"type": "string"},
+    "contact": {"type": "object", "properties": {"channel": {"type": "string"}}, "additionalProperties": false},
+    "goal": {
+      "type": "object",
+      "required": ["measure", "target", "period", "qualified_when", "secondary", "breaches"],
+      "additionalProperties": false,
+      "properties": {
+        "measure": {"type": "string"},
+        "target": {"type": "integer", "minimum": 1},
+        "period": {"type": "string"},
+        "qualified_when": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "secondary": {
+          "type": "object", "required": ["measure", "target"], "additionalProperties": false,
+          "properties": {"measure": {"type": "string"}, "target": {"type": "integer", "minimum": 1}}
+        },
+        "breaches": {"type": "string", "description": "how breaches are reported: apart from the measure, never traded against it"}
+      }
+    },
+    "approves": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["what", "why"], "additionalProperties": false,
+        "properties": {"what": {"type": "string"}, "up_to_usd": {"type": ["number", "null"]}, "why": {"type": "string"}}
+      }
+    },
+    "availability": {
+      "type": "object", "required": ["utc_offset", "windows"], "additionalProperties": false,
+      "properties": {
+        "utc_offset": {"type": "string", "pattern": "^[+-][0-9]{2}:[0-9]{2}$"},
+        "windows": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["days", "from", "to"], "additionalProperties": false,
+            "properties": {
+              "days": {"type": "array", "minItems": 1, "items": {"enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}},
+              "from": {"type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$"},
+              "to": {"type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$"}
+            }
+          }
+        },
+        "call_minutes": {"type": "integer", "minimum": 15}
+      }
+    },
+    "stand_in": {
+      "type": "object", "required": ["name", "may_approve", "may_not_approve"], "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "may_approve": {"type": "array", "items": {"type": "string"}},
+        "may_not_approve": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "voice": {
+      "type": "object", "required": ["signature", "tone", "ai_disclosure"], "additionalProperties": false,
+      "properties": {
+        "signature": {"type": "string"},
+        "tone": {"type": "array", "items": {"type": "string"}},
+        "ai_disclosure": {"type": "string"}
+      }
+    },
+    "rules": {"type": "array", "minItems": 10, "items": {"$ref": "rule.schema.json"}},
+    "lineage": {"$ref": "product.schema.json#/$defs/lineage"}
+  }
+}

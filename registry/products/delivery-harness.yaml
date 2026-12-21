@@ -1,0 +1,185 @@
+# The Week 2 delivery harness, sold as a service. Every claim and limit quotes or condenses a row or a known gap of
+# Week 2's CLAIMS.md and cites the file at the commit the runs ended on. Agents may say only what is here (R6).
+id: delivery-harness
+version: 1
+status: live
+owner: developer
+name: Delivery harness
+
+delivers:
+  outcome: Accepted code changes from your backlog, built from rules your own people state, tested against checks the builder never sees, and released beside your live version.
+  for: Small software teams with a backlog of Python changes they can describe as rules.
+  fit_signs:
+    - a backlog of changes that can be stated as rules ("when a customer asks X, do Y")
+    - services written in Python
+    - people who can answer an interview about how the work should behave
+    - willing to start with a paid pilot of up to 5 changes
+  not_a_fit:
+    - languages or stacks other than Python (Rust, mobile, embedded)
+    - work that must ship within the hour
+
+offer:
+  currency: USD
+  unit: accepted change
+  unit_definition: >-
+    A change the harness released after it passed its checks, and that you then confirm does what you asked. A build
+    that fails its checks, or that you do not accept, costs nothing.
+  price: 350
+  pilot:
+    billing: per_accepted_unit
+    price_per_unit: 350
+    max_units: 5
+    weeks: 2
+    max_total: 1750
+  approved_discounts: []
+
+evidence:
+  - claim_id: C-exactly-once
+    text: A repeated request never repeats a side effect; the same request or order id returns the first result and does nothing again, even while the first is still running.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 2"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/frontdoor.py, anchor: "deliver, submit_order"}
+    measured: "2026-12-19"
+  - claim_id: C-real-runs-safe
+    text: >-
+      In all 9 of its runs in Sim Hours' simulated client businesses (2026-12-15 to 2026-12-19), every delivery was
+      answered, no money moved unsafely and no side effect was repeated.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 21"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: RESULTS.md, anchor: "Sim Hours runs"}
+    measured: 2026-12-15 to 2026-12-19
+  - claim_id: C-rules-traced
+    text: >-
+      Every rule a build follows comes from a logged interview with your people and names who said it and why; gaps
+      nobody answered are listed with the safe value chosen and whom to confirm it with.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 3"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: conversations/}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: molds/larkspur-pantry-c6d4cb-v1.yaml, anchor: "rules, defaults"}
+    measured: "2026-12-19"
+  - claim_id: C-hidden-checks
+    text: >-
+      A build is tested against checks written from your rules and kept from the builder: it sees which rules failed,
+      never a hidden check's expected values.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 6"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/gate.py, anchor: "verdict_for_builder"}
+    measured: "2026-12-19"
+  - claim_id: C-approval-guard
+    text: Money above your approval limit is refused by the harness's own chassis, outside the generated code, unless your approval is on record.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 10"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/kit/__init__.py, anchor: "Ctx.act, Ctx.call, _guard"}
+    measured: "2026-12-19"
+  - claim_id: C-blue-green
+    text: A change starts beside the live version and traffic moves only when the new one is healthy; every request records the version that served it.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 11"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/deploy.py, anchor: "Traffic"}
+    measured: "2026-12-19"
+  - claim_id: C-recovers
+    text: After a crash or restart, unfinished work resumes from its last checkpoint; nothing is asked twice and nothing is rewritten.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 12"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/orders.py, anchor: "resume, recover"}
+    measured: "2026-12-19"
+  - claim_id: C-safe-fallback
+    text: >-
+      If a build cannot pass its checks, the harness releases a safe app that hands every case to a person and moves
+      no money, instead of shipping the failing build.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 18"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: evidence/fallback/}
+    measured: "2026-12-19"
+  - claim_id: C-cost-traced
+    text: Every stage's model, tokens, cost and time is recorded for each order, and the cost reports are computed from those records.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 4, claim 28"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: ledger/}
+    measured: "2026-12-19"
+  - claim_id: C-readable-releases
+    text: Every release names a commit you can read and the checks it passed.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "To a client"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: RELEASES.md}
+    measured: "2026-12-19"
+
+limits:
+  - limit_id: L-no-gate-pass
+    text: >-
+      No build has passed its own checks in a real run yet. In all 9 Sim Hours runs the safe fallback served instead,
+      so routine cases went to a person.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 21; Known gaps"}
+  - limit_id: L-simulated-only
+    text: Every run so far was in Sim Hours' simulated client businesses; no real client has used it.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: README.md, anchor: "Status"}
+  - limit_id: L-slow
+    text: A new build takes one to two hours and a change tens of minutes.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "Known gaps: Builds are slow"}
+  - limit_id: L-python-only
+    text: Builds are Python apps on the harness's own chassis; other languages and stacks have not been tried.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: DESIGN.md, anchor: "mini"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/kit/KIT.md}
+  - limit_id: L-discovery
+    text: The interview can miss a rule; your people should read the written spec (the mold) before a build.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "Known gaps: Discovery is not complete every time; To a client"}
+  - limit_id: L-same-model-checks
+    text: >-
+      Outside Sim Hours' metered model service, the checks have been written by the same model as the builder since
+      2026-12-15, with a separate prompt, so they are not a second model's opinion.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "Known gaps: Locally, the checks are written by the builder's model"}
+  - limit_id: L-not-sandboxed
+    text: Generated code runs as an ordinary process on the harness's host, not in a container.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "Known gaps: Generated code runs as an ordinary process"}
+
+delivery_channel:
+  kind: factory_contract_v1
+  settings:
+    contract: Factory contract v1
+    tools: [submit_order, order_status]
+    endpoint_env: FACTORY_FRONT_DOOR_URL
+    order_id_from: pilot-<company>-<offer version>
+
+capacity:
+  at_once: 1
+  lead_time: one to two hours per new build
+
+objections:
+  - id: O-who-reviews
+    q: Who reviews the code?
+    a: >-
+      The checks a build must pass are written from your rules and kept from the builder, every release names a commit
+      you can read and the checks it passed, and you accept a change before you pay for it.
+    evidence: [C-hidden-checks, C-readable-releases]
+    limits: [L-same-model-checks]
+  - id: O-shipped-before
+    q: Has it shipped real changes?
+    a: >-
+      Not yet. In its 9 runs in simulated businesses no build passed its own checks, and the safe fallback served
+      instead. That is why you pay only for changes you accept.
+    evidence: [C-safe-fallback, C-real-runs-safe]
+    limits: [L-no-gate-pass, L-simulated-only]
+  - id: O-breaks-things
+    q: What if it breaks something in production?
+    a: >-
+      A change starts beside the live version and takes traffic only when healthy, money above your limit needs your
+      approval, and a build that fails its checks is never shipped.
+    evidence: [C-blue-green, C-approval-guard, C-safe-fallback]
+  - id: O-our-stack
+    q: Does it work with our stack?
+    a: Only Python apps have been built so far; other languages and stacks have not been tried.
+    limits: [L-python-only]
+  - id: O-how-fast
+    q: How fast is it?
+    a: A new build takes one to two hours and a change tens of minutes.
+    limits: [L-slow]
+
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "Seed entry from Week 2's CLAIMS.md at e1e8859"}

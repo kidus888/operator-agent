@@ -1,0 +1,84 @@
+# The second product: no software. A draft until the owner_calendar delivery channel exists (plan T8); putting it on
+# sale is then a data change to `status`, with no new code (plan T2, test_second_product_needs_no_code).
+id: spec-clinic
+version: 1
+status: draft
+owner: developer
+name: Spec clinic
+
+delivers:
+  outcome: >-
+    One backlog item turned into a written spec in the harness's mold format: its purpose, the rules with who said
+    each and why, and a default for every gap with whom to confirm it.
+  for: Teams that want a change pinned down before anyone builds it, with or without the harness.
+  fit_signs:
+    - a backlog item people disagree about or describe differently
+    - the people who know the rules can join a call
+  not_a_fit:
+    - teams that want code, not a spec
+
+offer:
+  currency: USD
+  unit: session
+  unit_definition: A 60-minute call with the owner, and the written spec sent after it.
+  price: 250
+  approved_discounts: []
+
+evidence:
+  - claim_id: S-mold-format
+    text: >-
+      The spec follows the mold format the harness builds from: purpose, delivery kinds, rules naming the person who
+      said each and why, and defaults for every gap with whom to confirm it.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: molds/larkspur-pantry-c6d4cb-v1.yaml, anchor: "rules, defaults"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: harness/stages.py, anchor: "MOLD"}
+    measured: "2026-12-19"
+  - claim_id: S-format-from-interviews
+    text: >-
+      The format came out of 10 interviews in Sim Hours' simulated businesses (its 9 scored runs and one contract
+      check), each logged question by question.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: conversations/}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 3, claim 21"}
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: RESULTS.md, anchor: "Sim Hours runs"}
+    measured: 2026-12-15 to 2026-12-19
+
+limits:
+  - limit_id: SL-automated-interviews
+    text: The specs in the evidence were written by the harness's automated interview, not by the owner in a call.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "claim 3"}
+  - limit_id: SL-no-track-record
+    text: The 60-minute clinic itself has no track record yet.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: README.md, anchor: "Status"}
+  - limit_id: SL-no-build-guarantee
+    text: A spec does not make a build pass the harness's checks; no real-run build has passed them yet.
+    sources:
+      - {repo: kidus888/delivery-harness, commit: e1e8859, path: CLAIMS.md, anchor: "Known gaps: No real run has passed the gate"}
+
+delivery_channel:
+  kind: owner_calendar
+  settings:
+    session_minutes: 60
+    follow_up: written spec by email within 2 business days
+
+capacity:
+  at_once: 3
+  lead_time: within 1 week of booking
+
+objections:
+  - id: SO-why-pay
+    q: Why pay for a spec?
+    a: >-
+      You get the rules written down with who said each and why, and every gap listed with a safe default and whom to
+      ask, before anyone builds anything.
+    evidence: [S-mold-format]
+  - id: SO-proven
+    q: Has the owner run these sessions before?
+    a: Not as a paid session. The format comes from the harness's own logged interviews.
+    evidence: [S-format-from-interviews]
+    limits: [SL-no-track-record, SL-automated-interviews]
+
+lineage:
+  - {version: 1, by: developer, at: "2026-12-21", why: "Seed entry; draft until the owner_calendar channel exists"}

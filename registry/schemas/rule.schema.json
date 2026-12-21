@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opagent.local/schemas/rule.schema.json",
+  "title": "Owner rule",
+  "description": "One numbered rule of the owner's. Rules are enforced in code where they can be checked (enforced_by: gate) and told to the agents where they cannot (instruction); `params` holds what the policy code reads, so changing a limit is a data change.",
+  "type": "object",
+  "required": ["id", "text", "scope", "owner", "since", "enforced_by", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^R[0-9]+$"},
+    "text": {"type": "string", "minLength": 10},
+    "scope": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["business", "product", "agent"]},
+        "id": {"type": "string", "description": "the product or agent id; none for the whole business"}
+      },
+      "if": {"properties": {"kind": {"enum": ["product", "agent"]}}},
+      "then": {"required": ["id"]}
+    },
+    "owner": {"type": "string", "description": "the owner entry's id"},
+    "since": {"type": "string", "format": "date"},
+    "enforced_by": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["gate", "instruction", "executor"]}},
+    "tier": {"enum": ["act", "act_notify", "approve", "never"], "description": "the policy tier the rule imposes on the actions it covers"},
+    "params": {"type": "object"},
+    "source": {
+      "type": "object",
+      "required": ["kind", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["owner", "owner_brief", "owner_interview"]},
+        "person": {"type": "string"},
+        "at": {"type": "string"}
+      }
+    }
+  }
+}
