@@ -8,7 +8,8 @@ owner's rules.
 Status (2026-12-21): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
 registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; T3, the state store,
 the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
-records, every call metered, R12's caps checked before each call. The plan, the brief and notes on Sim Hours are kept privately
+records, every call metered, R12's caps checked before each call; and T5, the safety core: every action's policy
+tier, the claims check, and untrusted text. The plan, the brief and notes on Sim Hours are kept privately
 in `docs/` (not published).
 
 ## Layout so far
@@ -22,6 +23,9 @@ in `docs/` (not published).
 | `opagent/trace.py` | One JSONL row per step, with credentials hidden by key and by shape |
 | `OFFER.md`, `RULES.md` | Generated from the registry by `scripts/render.py`; a test fails if they differ from it |
 | `opagent/llm.py` | Model calls: streamed, metered, a backup chain, the route an agent record names, the kill switch |
+| `opagent/policy.py` | Every action's tier before it runs (act, act and notify, wait for the owner, never): hard stops in code, the owner's rules as gates, approvals |
+| `opagent/claims.py` | What a message may say: cited claims must exist, every figure must come from the registry, a small model checks the rest |
+| `opagent/untrusted.py` | Prospect text framed as data; injection signals from heuristics and a small model |
 | `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |
