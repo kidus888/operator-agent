@@ -50,6 +50,8 @@ WORLD = [(1, "the local world", """
                                  submitted_at TEXT NOT NULL);
     CREATE TABLE faults (id INTEGER PRIMARY KEY, service TEXT NOT NULL, mode TEXT NOT NULL, until TEXT,
                          count INTEGER, minutes INTEGER);
+"""), (2, "T10: people the directory does not list (reachable only through a referral)", """
+    ALTER TABLE people ADD COLUMN listed INTEGER NOT NULL DEFAULT 1;
 """)]
 
 
@@ -119,11 +121,12 @@ class LocalWorld:
         self.db.execute("INSERT OR REPLACE INTO companies (id, name, sector, stack, size, notes) VALUES (?, ?, ?, ?, ?, ?)",
                         id, name, sector, stack, size, notes)
 
-    def add_person(self, id: str, company: str, name: str, address: str, *, role: str = "") -> None:
+    def add_person(self, id: str, company: str, name: str, address: str, *, role: str = "", listed: bool = True) -> None:
+        """`listed=False`: mail reaches them, but the directory does not show them (they are found through a referral)."""
         if not reserved(address):
             raise ValueError(f"{address}: sandbox addresses must use a reserved domain {RESERVED}")
-        self.db.execute("INSERT OR REPLACE INTO people (id, company, name, role, address) VALUES (?, ?, ?, ?, ?)",
-                        id, company, name, role, address.lower())
+        self.db.execute("INSERT OR REPLACE INTO people (id, company, name, role, address, listed) VALUES (?, ?, ?, ?, ?, ?)",
+                        id, company, name, role, address.lower(), int(listed))
 
     def receive(self, from_addr: str, subject: str, body: str, *, thread: str | None = None,
                 event_id: str | None = None) -> str:
@@ -223,13 +226,14 @@ class _Directory:
                 continue
             if text and text not in f"{c['name']} {c['notes']} {c['sector']} {c['stack']}".lower():
                 continue
-            people = self.w.db.all("SELECT id, name, role, address FROM people WHERE company=? ORDER BY id", c["id"])
+            people = self.w.db.all("SELECT id, name, role, address FROM people WHERE company=? AND listed=1 ORDER BY id",
+                                   c["id"])
             out.append({**c, "people": people})
         return out
 
     async def person(self, person_id: str) -> dict | None:
         self.w._check_up("directory")
-        return self.w.db.one("SELECT * FROM people WHERE id=?", person_id)
+        return self.w.db.one("SELECT id, company, name, role, address FROM people WHERE id=? AND listed=1", person_id)
 
 
 class _Pipeline:

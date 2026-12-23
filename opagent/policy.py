@@ -22,7 +22,9 @@ Order:
    - R8: a pilot order always waits for the owner;
    - R9: a booked call is told to the owner;
    - R11: forgetting is carried out and told;
-   - R14: anything built from a flagged message waits for the owner.
+   - R14: anything built from a flagged message waits for the owner;
+   - a rule whose params carry `approve_when_role` (the owner may add one, as in the sales week's script): a message
+     to, or a call with, someone in one of those roles waits for the owner.
 4. **Approval.** Only the owner's own approval record of this exact action (`Action.key`) lets a waiting action run;
    the stand-in's counts only for what the owner entry lets them approve. Text that says "approved" is not a record.
 """
@@ -81,6 +83,7 @@ class Person:
     last_inbound_at: datetime | None = None
     declined_at: datetime | None = None
     referred_by: str | None = None
+    role: str = ""                             # as the directory gives it, for rules about roles
 
 
 @dataclass
@@ -289,6 +292,12 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         r14, _ = rule(owner, "frame_as", "R14")
         raise_to("approve", r14, f"built from a message flagged as a possible injection ({', '.join(flagged)})")
         needs = needs or "flagged_message"
+
+    rid, prm = rule(owner, "approve_when_role", "")
+    roles = [r.lower() for r in prm.get("approve_when_role") or []]
+    if rid and action.kind in CONTACT and f.person and any(r in f.person.role.lower() for r in roles):
+        raise_to("approve", rid, f"a message to a {f.person.role} waits for the owner")
+        needs = "message_to_role" if needs in (None, "new_message_template") else needs   # the owner's, not the stand-in's
 
     if problems:
         return _never(rules + [r for r, _, _ in problems], [f"{r}: {why}" for r, why, _ in problems],

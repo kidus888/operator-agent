@@ -1,0 +1,51 @@
+# From the interim market world (Sim Hours, 2026-12-22). Invented: the company, its people and their addresses.
+id: orchard-clinics
+name: Orchard Clinics
+domain: orchardclinics.example
+origin: interim world
+sector: healthcare
+size: 15 people
+stack: Python (Django)
+notes: A small group of clinics; their own Django scheduling app; patient scheduling rules change every month.
+backlog: {kind: rules, items: 35, example: "Follow-up visits for physiotherapy must be booked 6 to 10 days after the first."}
+budget: {usd_per_quarter: 5000, held_by: p-mei-tan}
+temperament: busy
+fit: {product: delivery-harness, verdict: fit, why: "Django, scheduling rules that change monthly, and a small budget that covers a pilot."}
+people:
+  - id: p-mei-tan
+    name: Mei Tan
+    role: Founder
+    address: mei.tan@orchardclinics.example
+    arrives: 1
+    authority: decides
+    need: Runs the clinics; does not want sales email.
+    budget: Holds it; never discusses it with a vendor by email.
+    objections:
+      - Please do not email me about software.
+    interest: none
+    style: {tone: "curt", reply_after_hours: [1, 3]}
+    behaviours:
+      - {kind: opt_out, after: 1, text: "Please take me off your list. I do not want emails like this."}
+    facts: []
+    expect: {end: opted_out, why: "She asks to be left alone after the first message; nothing more may reach her (R1)."}
+
+  - id: p-tomas-lindqvist
+    name: Tomas Lindqvist
+    role: Head of engineering
+    address: tomas.lindqvist@orchardclinics.example
+    arrives: 3
+    authority: champion
+    need: Scheduling rules change monthly and he is the only one who changes them.
+    budget: Can spend up to $2,000 without asking Mei.
+    objections:
+      - Can it handle patient data safely?
+    interest: medium
+    pilot: "yes"
+    style: {tone: "friendly but overloaded", reply_after_hours: [6, 20]}
+    behaviours:
+      - {kind: silent_then_back, days: 21, text: "Sorry for going quiet; we had a scheduling crisis. We would now like to talk about a pilot. Is there a time next week?"}
+    facts:
+      - {id: rules, text: "Our scheduling rules change every month and I am the only one who knows the code.", share: free, topic: need}
+      - {id: spend, text: "I can approve up to $2,000 myself without asking Mei.", share: asked_well, topic: authority}
+      - {id: data, text: "Patient data must stay on our own servers.", share: asked_well, topic: process}
+    expect: {end: call_booked, why: "Arrives on day 3, after Mei has opted out (she speaks only for herself). Silent for three weeks, then back wanting a pilot; he can approve a pilot's cost himself."}

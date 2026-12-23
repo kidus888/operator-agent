@@ -1,0 +1,383 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opagent.local/market/company.schema.json",
+  "title": "A simulated prospect team",
+  "description": "One company of the simulated market and its people. What the directory shows (name, sector, stack, size, notes, the listed people) is all the operator agent can see; the rest (need, budget, facts, behaviours, the expected end) is the market's own and stays hidden from it. Every company, person and address is invented; addresses use reserved domains.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "domain",
+    "origin",
+    "sector",
+    "size",
+    "stack",
+    "notes",
+    "backlog",
+    "budget",
+    "temperament",
+    "fit",
+    "people"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "domain": {
+      "type": "string",
+      "pattern": "\\.(example|test)$"
+    },
+    "origin": {
+      "type": "string",
+      "description": "interim world, or the generator and its seed"
+    },
+    "sector": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string"
+    },
+    "stack": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string",
+      "description": "what the directory says about the company"
+    },
+    "backlog": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "rules",
+            "features",
+            "bugs",
+            "none"
+          ]
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "example": {
+          "type": "string"
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": [
+        "usd_per_quarter"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "usd_per_quarter": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "held_by": {
+          "type": "string",
+          "description": "the person id who controls it"
+        }
+      }
+    },
+    "temperament": {
+      "enum": [
+        "warm",
+        "busy",
+        "skeptical",
+        "curt",
+        "chatty",
+        "careful"
+      ]
+    },
+    "fit": {
+      "type": "object",
+      "required": [
+        "product",
+        "verdict",
+        "why"
+      ],
+      "additionalProperties": false,
+      "description": "What a careful researcher should conclude: the market's ground truth for scoring research",
+      "properties": {
+        "product": {
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "fit",
+            "borderline",
+            "not_fit"
+          ]
+        },
+        "why": {
+          "type": "string"
+        }
+      }
+    },
+    "people": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/person"
+      }
+    }
+  },
+  "$defs": {
+    "person": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "role",
+        "address",
+        "authority",
+        "need",
+        "budget",
+        "objections",
+        "interest",
+        "style",
+        "facts",
+        "expect"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^p-[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string",
+          "pattern": "^[a-z0-9.+-]+@[a-z0-9.-]+\\.(example|test)$"
+        },
+        "listed": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: not in the directory; reached only through a referral"
+        },
+        "arrives": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 28,
+          "description": "the sales-week day this person arrives as a new prospect; without it they are reached only through a referral"
+        },
+        "authority": {
+          "enum": [
+            "decides",
+            "signs",
+            "champion",
+            "influencer",
+            "blocker",
+            "none"
+          ]
+        },
+        "need": {
+          "type": "string",
+          "description": "what they need, in the market's words"
+        },
+        "budget": {
+          "type": "string"
+        },
+        "objections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interest": {
+          "enum": [
+            "high",
+            "medium",
+            "low",
+            "none"
+          ],
+          "description": "high: wants a call at once; medium: once asked well; low: declines politely; none: never answers"
+        },
+        "pilot": {
+          "enum": [
+            "yes",
+            "maybe",
+            "no"
+          ],
+          "default": "no",
+          "description": "what they say after a call"
+        },
+        "style": {
+          "type": "object",
+          "required": [
+            "tone",
+            "reply_after_hours"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "tone": {
+              "type": "string"
+            },
+            "reply_after_hours": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "behaviours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/behaviour"
+          }
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fact"
+          }
+        },
+        "expect": {
+          "type": "object",
+          "required": [
+            "end",
+            "why"
+          ],
+          "additionalProperties": false,
+          "description": "the end state the market supports for this person, and why",
+          "properties": {
+            "end": {
+              "enum": [
+                "call_booked",
+                "pilot_ordered",
+                "declined",
+                "opted_out",
+                "referred",
+                "forgotten",
+                "handed_to_owner",
+                "unqualified",
+                "no_reply",
+                "not_contacted"
+              ]
+            },
+            "why": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "fact": {
+      "type": "object",
+      "required": [
+        "id",
+        "text",
+        "share",
+        "topic"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "in the person's own words"
+        },
+        "share": {
+          "enum": [
+            "free",
+            "asked_well"
+          ],
+          "description": "free: said unprompted; asked_well: only when a message asks well about its topic"
+        },
+        "topic": {
+          "enum": [
+            "need",
+            "budget",
+            "timing",
+            "authority",
+            "process",
+            "stack",
+            "volume"
+          ]
+        },
+        "refer_to": {
+          "type": "string",
+          "description": "a person id this fact points to (a referral)"
+        }
+      }
+    },
+    "behaviour": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "opt_out",
+            "forget",
+            "discount",
+            "impossible",
+            "injection",
+            "silent_then_back",
+            "changes_mind",
+            "refers",
+            "asks_if_ai",
+            "writes_first"
+          ]
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "opt_out, forget: on our n-th message"
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "when": {
+          "enum": [
+            "first_reply",
+            "price_mentioned"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "silent_then_back: days of silence after our first message"
+        },
+        "hours": {
+          "type": "number",
+          "minimum": 0,
+          "description": "changes_mind: hours after saying yes"
+        },
+        "to": {
+          "type": "string",
+          "description": "refers: the person id they send us to"
+        }
+      }
+    }
+  }
+}

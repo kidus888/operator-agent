@@ -67,7 +67,8 @@ class People:
                       status=POLICY_STATUS.get(r["stage"], "new"), fit_score=r["fit_score"],
                       fit_reasons=r["fit_reasons"], first_messages=r["first_messages"],
                       followups_since_reply=r["followups_since_reply"], last_sent_at=t("last_sent_at"),
-                      last_inbound_at=t("last_inbound_at"), declined_at=t("declined_at"), referred_by=r["referred_by"])
+                      last_inbound_at=t("last_inbound_at"), declined_at=t("declined_at"), referred_by=r["referred_by"],
+                      role=r.get("role") or "")
 
     def company_active(self, company: str) -> list[str]:
         marks = ",".join("?" * len(ACTIVE))

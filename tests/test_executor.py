@@ -120,11 +120,17 @@ def test_an_edited_approval_sends_the_owners_words_and_a_stand_in_cannot_approve
     s.quiet()
     [request] = s.approvals()
     body = json.loads(request["payload"])["body"].replace("Would a 30-minute call", "Would a short call")
-    s.world.decide(request["key"], "edited", edited={"body": body})
+    s.world.decide(request["key"], "edited", edited={"body": body}, note="Say a short call, not a 30-minute one.")
     s.quiet()
     [sent] = s.world.sent(DANA)
     assert "Would a short call" in sent["body"]
     assert s.store.one("SELECT decision FROM approvals_log")["decision"] == "edited"     # not a clean approval (R7)
+    [lesson] = s.executor.memory.entries("business", "developer", prefix="lesson:")   # the note is a lesson
+    assert lesson["value"].startswith("Say a short call, not a 30-minute one.") and lesson["source_kind"] == "owner"
+    from opagent.context import Assembler
+    asm = Assembler(s.store, s.executor.memory, s.clock, owner_id="developer")
+    ctx = s.go(asm.assemble(registry.agent(s.store, "outreach"), "p-dana"))
+    assert "Say a short call, not a 30-minute one." in ctx.system                     # every later draft sees it
 
     rec = registry.agent(s.store, "conversation")
     s.people.update("p-dana", last_inbound_at="2026-12-28T07:00:00Z")

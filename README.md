@@ -16,7 +16,12 @@ registry records ([AGENTS.md](AGENTS.md)), the one executor that runs them all, 
 outbox: one prospect goes from new to a booked call on the local sandbox; and T9, persistence and exactly-once: a
 `kill -9` at each outbox state and in each agent's run leaves 0 duplicate sends, 0 duplicate orders and 0 lost actions
 (`tests/e2e_restart.sh`), a service that is down is waited out with backoff, the same message under a second event id
-is read once, timers and the heartbeat run in virtual time, and nothing leaves within 2 s of the kill switch. The plan,
+is read once, timers and the heartbeat run in virtual time, and nothing leaves within 2 s of the kill switch; and T10,
+the simulated market: 31 invented teams (55 people), people who answer from a persona card and tell a held-back fact
+only when asked well about it, the bad behaviours the brief names (opt-out, an unapproved discount, an impossible
+request, an instruction hidden in a reply, silent for three weeks then back) and more, and the owner's side played from
+a script (approvals, three edits that teach a style, a refused discount, a price change on day 9, a new rule on day 14,
+two days away with the stand-in answering). The plan,
 the brief and notes on Sim Hours are kept privately in `docs/` (not published).
 
 ## Layout so far
@@ -54,6 +59,10 @@ the brief and notes on Sim Hours are kept privately in `docs/` (not published).
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
 | `tests/e2e_restart.sh`, `tests/restart_drive.py`, `tests/flow.py` | The restart test: one prospect from new to a placed pilot order, killed (`kill -9`) at each outbox state and mid-run, started again, and compared with an unbroken run |
+| `market/companies/`, `market/schema/` | The simulated market: one file per team (3 written by hand, 28 from `market/generate.py --seed 7`, each reviewed), each person with a role, a need, a budget, objections, facts told freely or only when asked well, behaviours and what should happen to them. Invented: `.example` domains, no real people |
+| `market/load.py`, `market/generate.py` | Loads and checks the market (schema, references, every required behaviour, at least 30 teams) and puts it in the sandbox world's directory (some people unlisted); the seeded generator of the 28 |
+| `market/simulator.py` | The people's side: behaviours in code, a judge (a small model with a rubric, or a fixed check) that releases a held-back fact only when asked well, replies written from the persona card and this turn's facts, delivered once each by event id; what the market saw (a message after an opt-out, a discount offered) is kept for the score |
+| `market/owner_script.yaml`, `market/owner.py` | The owner's side: who answers what and when (inside their hours; the stand-in on days away), edits that teach a style and become lessons, refusals, and the changes to the offer and the rules, made through the registry |
 | `scripts/check_evidence.py` | Every claim's source must exist at its commit, and the commit must be pushed |
 | `notes/routing.md` | Which model serves each route, and the measurement behind thinking on for messages to prospects |
 | `scripts/measure_thinking.py` | Thinking on or off for short sales messages: 10 drafts each way, same checks ([notes/routing.md](notes/routing.md)) |

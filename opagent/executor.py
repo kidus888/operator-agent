@@ -703,6 +703,13 @@ class Executor:
                         proposed_action=_summary(action), decision="refused", reason=decision.get("note", ""))
             return {"state": "refused", "key": row["key"]}
         payload = dict(row["payload"])
+        if decision["decision"] == "edited" and decision.get("note") and decision["by"] == "owner":
+            try:                              # the owner's note on an edit is a lesson every later draft sees
+                self.memory.remember("business", self.owner_id, f"lesson:{decision['key'][:16]}",
+                                     f"{decision['note']} (on {action.template or action.kind})",
+                                     source=("owner", decision["key"]), by="owner")
+            except MemoryRefused as e:
+                tracer.step(trigger="owner.decision", agent="executor", outcome="lesson_refused", reason=str(e))
         if decision["decision"] == "edited" and decision.get("edited"):
             for k in ("subject", "body", "claims", "at", "minutes"):
                 if k in decision["edited"]:

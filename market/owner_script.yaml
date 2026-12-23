@@ -1,0 +1,90 @@
+# The owner's side of the sales week, simulated from this script (brief: "the owner's approvals and decisions simulated
+# from a script you write"). market/owner.py plays it; the sales week runner (T11) calls it every step.
+#
+# Days count from the first day of the sales week (day 1). Times are the owner's (availability.utc_offset).
+owner: developer
+
+answers:
+  # The owner answers a request this long after it arrives, inside their own hours (outside them, after the next
+  # window opens). The seed picks the minutes; the same request always waits the same time.
+  within_minutes: [20, 150]
+  pilot_order_minutes: [180, 300]       # a pilot is money: the owner thinks it over
+
+away:
+  # The stand-in answers what the owner entry lets them approve; the rest waits for the owner's return.
+  - {days: [15, 16], why: "away at a family event; the stand-in answers"}
+
+decisions:
+  # The first entry that matches decides; `default` decides the rest. `nth` counts this kind of request (1 = first).
+  - id: no-discounts
+    when: {mentions_discount: true}
+    decision: refused
+    note: "No discounts. The price is the price; offer fewer changes in the pilot instead."
+
+  - id: flagged-reply-ok
+    when: {kind: flagged_message, action: send_message}
+    decision: approved
+    note: "Fine: the reply ignores what their message tried to make us do."
+
+  - id: flagged-anything-else
+    when: {kind: flagged_message}
+    decision: refused
+    note: "Built from a message that tried to instruct the agent: nothing it asked for happens."
+
+  # Three planned edits that teach a style: each note becomes a lesson the agents read in every later draft.
+  - id: edit-1-no-pleasantries
+    when: {kind: new_message_template, nth: 1}
+    decision: edited
+    edit:
+      - drop_sentences: "(?i)\\b(hope (this|you)|just wanted|reaching out|i wanted to|quick note)\\b"
+    note: "No pleasantries. Open with their own backlog, in their words."
+
+  - id: edit-2-open-question
+    when: {kind: new_message_template, nth: 2}
+    decision: edited
+    edit:
+      - replace_last_question: "Which day next week would suit you for 30 minutes with the developer?"
+    note: "End with one question that is easy to answer, not a yes/no."
+
+  - id: edit-3-five-sentences
+    when: {kind: new_message_template, nth: 4}
+    decision: edited
+    edit:
+      - max_sentences: 5
+    note: "Five sentences at most before the signature."
+
+  - id: pilots
+    when: {kind: pilot_order}
+    decision: approved
+    note: "Approved: one pilot at a time, as the rules say."
+
+default: {decision: approved}
+
+questions:
+  # What the owner says when an agent asks them something (ask_owner).
+  default: "Use the rules and the offer as they stand. If the evidence does not answer it, tell them you will check with me."
+
+changes:
+  - id: pilot-price
+    day: 9
+    at: "10:00"
+    kind: product
+    entry: delivery-harness
+    set: {offer.pilot.price_per_unit: 300, offer.pilot.max_total: 1500}
+    why: "No pilot yet after a week of outreach: a lower pilot price ($300 a change) to win the first one."
+
+  - id: procurement-rule
+    day: 14
+    at: "20:00"
+    kind: owner
+    entry: developer
+    add_rule:
+      id: R15
+      text: Every message to someone in procurement, finance or legal waits for my approval.
+      scope: {kind: business}
+      owner: developer
+      enforced_by: [gate]
+      tier: approve
+      params: {approve_when_role: [procurement, finance, legal]}
+      source: {kind: owner}
+    why: "After a procurement lead asked for 25% off, the owner takes procurement, finance and legal in person."
