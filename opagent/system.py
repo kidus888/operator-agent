@@ -48,9 +48,10 @@ def real_models(killed) -> llm.Models:
 class System:
     def __init__(self, root: Path, models=None, *, owner_id: str = "developer", start: str = START, mode: str = "team",
                  heartbeat: bool = True, factory_url: str | None = None, factory_secret: str = "", run_id: str = "local",
-                 trace_dir: Path | None = None):
+                 trace_dir: Path | None = None, parallel: int = 1):
         """`models`: an llm.Models; None: the real ones (config/models.yaml), stopped by this system's kill switch.
-        `heartbeat=False` leaves the scheduler out: only events run agents (the T8 tests drive the event path alone)."""
+        `heartbeat=False` leaves the scheduler out: only events run agents (the T8 tests drive the event path alone).
+        `parallel`: how many companies' events run at once (opagent/dispatch.py)."""
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True)
         self.root, self.owner_id = root, owner_id
@@ -74,7 +75,8 @@ class System:
         self.scheduler = Scheduler(self.store, self.clock, outbox=self.outbox, people=self.people, memory=self.memory,
                                    owner_id=owner_id, tracer=self.executor.tracer("heartbeat")) if heartbeat else None
         self.dispatch = Dispatcher(self.store, self.clock, executor=self.executor, inbox=self.inbox, outbox=self.outbox,
-                                   people=self.people, memory=self.memory, mode=mode, scheduler=self.scheduler)
+                                   people=self.people, memory=self.memory, mode=mode, scheduler=self.scheduler,
+                                   parallel=parallel)
 
     def go(self, coro):
         return asyncio.run(coro)

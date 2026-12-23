@@ -16,9 +16,10 @@ __all__ = ["SEED", "OWNER", "DANA", "START", "System"]
 
 
 class System(Wired):
-    def __init__(self, tmp: Path, models, *, factory_url=None, factory_secret="", mode="team", heartbeat=False):
+    def __init__(self, tmp: Path, models, *, factory_url=None, factory_secret="", mode="team", heartbeat=False,
+                 parallel=1):
         super().__init__(tmp, models, factory_url=factory_url, factory_secret=factory_secret, mode=mode,
-                         heartbeat=heartbeat, run_id="test")
+                         heartbeat=heartbeat, run_id="test", parallel=parallel)
         if not self.world.db.one("SELECT 1 FROM people WHERE id='p-dana'"):
             self.world.add_company("quillfern", "Quillfern Analytics", sector="analytics", stack="Python (Django)",
                                    notes="refund-approval service with a backlog of rule changes")

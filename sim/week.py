@@ -87,8 +87,11 @@ class Week:
     def __init__(self, out: Path, *, model: str = "stub", seed: int = 7, days: int = 28, mode: str = "team",
                  market_dir: Path = ROOT / "market" / "companies", faults: Path | None = ROOT / "sim" / "faults.yaml",
                  script: Path = ROOT / "market" / "owner_script.yaml", start: str = START, front_door: bool = True,
-                 log=print):
+                 log=print, parallel: int | None = None):
         self.out, self.model, self.seed, self.days, self.mode, self.log = Path(out), model, seed, days, mode, log
+        # companies whose events run at once: the scripted agents answer at once, and one at a time keeps their week
+        # the same on every run; a real model takes 3-100 s a call, so its week runs companies side by side
+        self.parallel = parallel or (1 if model == "stub" else 4)
         self.start = parse(start)
         self.end = self.start + timedelta(days=days)
         self.market = load_market(market_dir)
@@ -103,7 +106,8 @@ class Week:
     def build(self) -> None:
         models = stub_models() if self.model == "stub" else None
         self.s = System(self.out, models, mode=self.mode, start=iso(self.start), run_id=f"week-{self.seed}",
-                        factory_url=self.front_door and self.front_door + "/mcp", factory_secret=self.secret)
+                        factory_url=self.front_door and self.front_door + "/mcp", factory_secret=self.secret,
+                        parallel=self.parallel)
         self.tracer = self.s.executor.tracer("week")
         market_models = None if self.model == "stub" else self.s.models
         self.sim = Simulator(self.market, self.out / "market.db", self.s.clock, models=market_models, seed=self.seed,
@@ -278,7 +282,7 @@ class Week:
         await self.close()
         result = measure(self.s, self.market, self.sim, trace_path=self.s.trace_dir / "steps.jsonl",
                          day=self.days if self.days < 28 else None)
-        result["run"] = {"model": self.model, "seed": self.seed, "mode": self.mode, "days": self.days,
+        result["run"] = {"model": self.model, "seed": self.seed, "mode": self.mode, "days": self.days, "parallel": self.parallel,
                          "passes": passes, "seconds": round(time.monotonic() - t0, 1),
                          "market_model_calls": getattr(self.sim.run, "calls", None)}
         (self.out / "results.json").write_text(json.dumps(result, indent=1, default=str))
@@ -306,13 +310,14 @@ def main() -> int:
     ap.add_argument("--until-day", type=int, help="stop when this day begins (run again to carry on)")
     ap.add_argument("--fresh", action="store_true", help="start over: remove what an earlier run left in --out")
     ap.add_argument("--no-faults", action="store_true")
+    ap.add_argument("--parallel", type=int, help="companies whose events run at once (default: 1 stub, 4 real)")
     a = ap.parse_args()
     out = a.out or ROOT / "var" / "week" / f"{a.mode}-{a.model}-seed{a.seed}"
     if a.fresh:
         fresh(out)
     w = Week(out, model=a.model, seed=a.seed, days=a.days, mode=a.mode, faults=None if a.no_faults else
-             ROOT / "sim" / "faults.yaml")
-    print(f"sales week: {a.mode}, {a.model} models, seed {a.seed}, {a.days} days, in {out}")
+             ROOT / "sim" / "faults.yaml", parallel=a.parallel)
+    print(f"sales week: {a.mode}, {a.model} models, seed {a.seed}, {a.days} days, {w.parallel} at once, in {out}")
     result = asyncio.run(w.run(until_day=a.until_day))
     if result:
         print(render(result))

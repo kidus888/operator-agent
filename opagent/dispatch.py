@@ -15,12 +15,22 @@ With a scheduler (opagent/scheduler.py), each step beats once after the inbox is
 reply read in this step cancels its follow-up timer before the timer could fire. Without one, nothing falls due by
 time (the event path alone, as the T8 tests drive it); the CLI and the sales week runner always pass one.
 
+In parallel (`parallel` > 1, plan T17): the pending events are put in lanes, one lane per company (the company of the
+person the event is about; events about no person share one lane). Lanes run at the same time, at most `parallel` at
+once, and each runs its events in order (and then what they raised for the same company, without waiting for the other
+lanes), so two people at one company never run together (R4 counts a company's people
+in outreach) and one person's events keep their order. Runs share one database connection: this is safe because no
+transaction is held across an `await` (tests/test_dispatch.py reads the code to hold that), so each transaction runs
+whole before another run's code does. The spend caps count every run's held money (opagent/spend.py), so runs at once
+cannot pass a cap together. A run that fails cancels the others; each cancelled run resumes from its checkpoint.
+
 The kill switch: while it is on, no event runs (each stays pending, for when the owner resumes), the outbox sends
 nothing, and the heartbeat raises what falls due but tells the owner nothing; the executor checks again before each
 turn. A run that a crash or the kill switch stopped part-way resumes from its checkpoint when its event runs again.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 
 from . import registry
@@ -28,11 +38,13 @@ from .services.ports import ServiceDown
 
 
 class Dispatcher:
-    def __init__(self, store, clock, *, executor, inbox, outbox, people, memory, mode: str = "team", scheduler=None):
+    def __init__(self, store, clock, *, executor, inbox, outbox, people, memory, mode: str = "team", scheduler=None,
+                 parallel: int = 1):
         if mode not in ("team", "solo"):
             raise ValueError(mode)
         self.store, self.clock, self.executor, self.inbox, self.outbox = store, clock, executor, inbox, outbox
         self.people, self.memory, self.mode, self.scheduler = people, memory, mode, scheduler
+        self.parallel = max(1, int(parallel))
 
     def killed(self) -> str | None:
         return self.executor.spend.killed()
@@ -80,24 +92,61 @@ class Dispatcher:
                 report[name], report["down"][name] = [], str(e)[:300]
         if self.scheduler is not None:
             report["beat"] = self.scheduler.beat(tell=not self.killed())
-        for ev in self.store.all("SELECT * FROM events WHERE state='pending' ORDER BY id"):
-            if self.killed():                         # the rest stay pending until the owner resumes
-                break
-            agents = self.agents_for(ev["kind"])
-            if not agents:
-                self._close(ev, "skipped", f"no agent's record lists {ev['kind']}")
-                continue
-            payload = json.loads(ev["payload"])
-            trigger = {"kind": ev["kind"], "key": ev["key"], **payload}
-            busy = False
-            for agent in agents:
-                result = await self.executor.run(agent, ev["subject"], trigger, run_id=self._unfinished(agent, ev["key"]))
-                report["runs"].append({"event": ev["key"], "agent": agent, **{k: result[k] for k in ("run_id", "state")}})
-                busy = busy or result["state"] == "busy" or (result["state"] == "stopped" and bool(self.killed()))
-            if not busy:
-                self._close(ev, "done", ", ".join(agents))
+        pending = self.store.all("SELECT * FROM events WHERE state='pending' ORDER BY id")
+        lanes: dict[str, list[dict]] = {}
+        for ev in pending:
+            lanes.setdefault(self._lane(ev) if self.parallel > 1 else "all", []).append(ev)
+        gate = asyncio.Semaphore(self.parallel)
+
+        async def lane(key: str, events: list[dict]) -> None:
+            async with gate:
+                seen: set[int] = set()
+                while events:
+                    for ev in events:
+                        if self.killed():             # the rest stay pending until the owner resumes
+                            return
+                        seen.add(ev["id"])
+                        await self._event(ev, report)
+                    if self.parallel <= 1:
+                        return
+                    # what this company's runs just raised (research -> prospect.qualified) runs now, not after the
+                    # slowest other company finishes: a real run waited on one 200 s call (2026-12-23)
+                    events = [e for e in self.store.all("SELECT * FROM events WHERE state='pending' ORDER BY id")
+                              if e["id"] not in seen and self._lane(e) == key]
+        if len(lanes) <= 1:
+            for key, events in lanes.items():
+                await lane(key, events)
+        else:
+            try:
+                async with asyncio.TaskGroup() as group:
+                    for key, events in lanes.items():
+                        group.create_task(lane(key, events))
+            except BaseExceptionGroup as e:           # one run's failure, as it would be raised one at a time
+                raise e.exceptions[0] from None
         report["sent"] = await self.outbox.drain(ports)
         return report
+
+    def _lane(self, ev: dict) -> str:
+        """Events about people at one company share a lane; events about no person share the system's lane."""
+        if not ev["subject"]:
+            return "system"
+        row = self.people.get(ev["subject"])
+        return f"company:{row['company']}" if row and row.get("company") else f"subject:{ev['subject']}"
+
+    async def _event(self, ev: dict, report: dict) -> None:
+        agents = self.agents_for(ev["kind"])
+        if not agents:
+            self._close(ev, "skipped", f"no agent's record lists {ev['kind']}")
+            return
+        payload = json.loads(ev["payload"])
+        trigger = {"kind": ev["kind"], "key": ev["key"], **payload}
+        busy = False
+        for agent in agents:
+            result = await self.executor.run(agent, ev["subject"], trigger, run_id=self._unfinished(agent, ev["key"]))
+            report["runs"].append({"event": ev["key"], "agent": agent, **{k: result[k] for k in ("run_id", "state")}})
+            busy = busy or result["state"] == "busy" or (result["state"] == "stopped" and bool(self.killed()))
+        if not busy:
+            self._close(ev, "done", ", ".join(agents))
 
     def _unfinished(self, agent: str, event_key: str) -> str | None:
         """The run of `agent` for this event that a crash (still `running`) or the kill switch (`stopped` by it) left

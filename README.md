@@ -51,7 +51,7 @@ the brief and notes on Sim Hours are kept privately in `docs/` (not published).
 | `registry/agents/`, `prompts/`, `skills/` | The agents as records (a base and seven agents: lead, research, outreach, conversation, pilot, and solo for the ablation), their instruction templates, and know-how loaded when a message calls for it |
 | `opagent/executor.py` | The one loop that runs every agent: lease, record, context, model, each proposed action through the policy, outbox or approval, trace and checkpoint after every turn |
 | `opagent/tools.py` | The tools as data: lookups, internal changes and effects, each with its argument schema; the model never chooses an address, a price or an order id |
-| `opagent/dispatch.py`, `opagent/inbox.py` | Events start work, routed by each record's triggers; a run a crash or the kill switch stopped resumes from its checkpoint; mail (each message once, by event id and by content), the owner's decisions and commands come in once each |
+| `opagent/dispatch.py`, `opagent/inbox.py` | Events start work, routed by each record's triggers; different companies' events run at once (`parallel`), one company's in order; a run a crash or the kill switch stopped resumes from its checkpoint; mail (each message once, by event id and by content), the owner's decisions and commands come in once each |
 | `opagent/outbox.py` | Every outside effect as a row under a business key, carried out once; its consequences land in our records in one transaction; after a crash, rows left `sending` are reconciled by asking the service by key; a service that is down is waited out with backoff |
 | `opagent/scheduler.py` | Timers in virtual time (follow-ups, order polls, commitments due, the week's start and end) and the heartbeat (goal pace, stalls): one trace row and no model call when nothing is due |
 | `opagent/people.py` | The pipeline of record: each person's stage, counts and dates in one place |
@@ -84,7 +84,7 @@ cp .env.example .env && scripts/set_secret.sh NVIDIA_API_KEY   # in your own ter
 uv run pytest -q                                               # offline: the stub model, local test servers
 tests/e2e_restart.sh                                           # offline: kill -9 at every outbox state, then restart
 uv run python sim/week.py --model stub --seed 7 --fresh        # offline: the sales week on the scripted agents (~40 s)
-uv run python sim/week.py --model real --seed 7 --fresh        # live: the sales week on the models (hours)
+uv run python sim/week.py --model real --seed 7 --fresh        # live: the sales week on the models, 4 companies at once (hours)
 uv run python scripts/smoke_models.py --backups                # live: one tiny call per model
 uv run python scripts/render.py                                # OFFER.md and RULES.md from the registry
 uv run python scripts/check_evidence.py                        # every claim's file exists at a pushed commit
