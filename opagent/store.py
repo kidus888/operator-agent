@@ -254,6 +254,22 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             at          TEXT NOT NULL
         );
     """),
+    (5, "T9: retry times on the outbox, duplicate inbound messages, content hashes", """
+        -- After ServiceDown the row waits until next_at (virtual time) before it is tried again: backoff.
+        ALTER TABLE outbox ADD COLUMN next_at TEXT;
+        CREATE INDEX outbox_next ON outbox (state, next_at);
+        -- The same message under a second event id, found by its content within a window.
+        ALTER TABLE inbound ADD COLUMN content_hash TEXT;
+        CREATE INDEX inbound_hash ON inbound (content_hash, at);
+        -- Every duplicate delivery, recorded as such: the same event id again, or the same content under a new one.
+        CREATE TABLE inbound_duplicates (
+            id            INTEGER PRIMARY KEY,
+            event_id      TEXT NOT NULL,
+            duplicate_of  TEXT NOT NULL,
+            why           TEXT NOT NULL CHECK (why IN ('event_id', 'content')),
+            at            TEXT NOT NULL
+        );
+    """),
 ]
 
 

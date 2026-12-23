@@ -57,6 +57,7 @@ FORMS = {
     "skills": {"matched"},
 }
 STABLE = ("instructions", "offer", "owner", "lessons")          # the same for every subject: the system prompt
+WHOLE_BUSINESS = STABLE + ("pipeline",)          # need no subject: the lead's week runs about the business as a whole
 SCOPE_OF = {"offer": "business", "owner": "business", "lessons": "business", "prospect_file": "prospect",
             "consent": "prospect", "thread": "work", "commitments": "work", "pipeline": "work"}
 HEADINGS = {
@@ -165,7 +166,7 @@ class Assembler:
         bad = check_recipe(recipe, record.get("memory"))
         if bad:
             raise ContextError("; ".join(bad))
-        if not subject and any(s["source"] not in STABLE for s in recipe["sections"]):
+        if not subject and any(s["source"] not in WHOLE_BUSINESS for s in recipe["sections"]):
             raise ContextError("this recipe reads about one subject; none was given")
         parts: dict[str, list[str]] = {"system": [], "user": []}
         manifest = []

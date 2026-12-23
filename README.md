@@ -5,7 +5,7 @@ the Week 2 delivery harness. It finds teams, writes to them, answers only what t
 calls, and hands signed pilots to the harness through Factory contract v1, over weeks of virtual time, under the
 owner's rules.
 
-Status (2026-12-21): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
+Status (2026-12-23): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
 registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; T3, the state store,
 the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
 records, every call metered, R12's caps checked before each call; and T5, the safety core: every action's policy
@@ -13,8 +13,11 @@ tier, the claims check, and untrusted text; T6, the ports every outside effect g
 world, and the two delivery channels; T7, memory in three scopes (replaced with lineage, forgotten on request),
 commitments as rows, and each agent's context built fresh from its recipe with a manifest; and T8, the agents as
 registry records ([AGENTS.md](AGENTS.md)), the one executor that runs them all, the dispatcher, the inbox and the
-outbox: one prospect goes from new to a booked call on the local sandbox. The plan, the brief and notes on Sim Hours are kept privately
-in `docs/` (not published).
+outbox: one prospect goes from new to a booked call on the local sandbox; and T9, persistence and exactly-once: a
+`kill -9` at each outbox state and in each agent's run leaves 0 duplicate sends, 0 duplicate orders and 0 lost actions
+(`tests/e2e_restart.sh`), a service that is down is waited out with backoff, the same message under a second event id
+is read once, timers and the heartbeat run in virtual time, and nothing leaves within 2 s of the kill switch. The plan,
+the brief and notes on Sim Hours are kept privately in `docs/` (not published).
 
 ## Layout so far
 
@@ -40,8 +43,9 @@ in `docs/` (not published).
 | `registry/agents/`, `prompts/`, `skills/` | The agents as records (a base and seven agents: lead, research, outreach, conversation, pilot, and solo for the ablation), their instruction templates, and know-how loaded when a message calls for it |
 | `opagent/executor.py` | The one loop that runs every agent: lease, record, context, model, each proposed action through the policy, outbox or approval, trace and checkpoint after every turn |
 | `opagent/tools.py` | The tools as data: lookups, internal changes and effects, each with its argument schema; the model never chooses an address, a price or an order id |
-| `opagent/dispatch.py`, `opagent/inbox.py` | Events start work, routed by each record's triggers; mail, the owner's decisions and commands come in once each |
-| `opagent/outbox.py` | Every outside effect as a row under a business key, carried out once; its consequences land in our records in one transaction |
+| `opagent/dispatch.py`, `opagent/inbox.py` | Events start work, routed by each record's triggers; a run a crash or the kill switch stopped resumes from its checkpoint; mail (each message once, by event id and by content), the owner's decisions and commands come in once each |
+| `opagent/outbox.py` | Every outside effect as a row under a business key, carried out once; its consequences land in our records in one transaction; after a crash, rows left `sending` are reconciled by asking the service by key; a service that is down is waited out with backoff |
+| `opagent/scheduler.py` | Timers in virtual time (follow-ups, order polls, commitments due, the week's start and end) and the heartbeat (goal pace, stalls): one trace row and no model call when nothing is due |
 | `opagent/people.py` | The pipeline of record: each person's stage, counts and dates in one place |
 | `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
@@ -49,6 +53,7 @@ in `docs/` (not published).
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
+| `tests/e2e_restart.sh`, `tests/restart_drive.py`, `tests/flow.py` | The restart test: one prospect from new to a placed pilot order, killed (`kill -9`) at each outbox state and mid-run, started again, and compared with an unbroken run |
 | `scripts/check_evidence.py` | Every claim's source must exist at its commit, and the commit must be pushed |
 | `notes/routing.md` | Which model serves each route, and the measurement behind thinking on for messages to prospects |
 | `scripts/measure_thinking.py` | Thinking on or off for short sales messages: 10 drafts each way, same checks ([notes/routing.md](notes/routing.md)) |
@@ -62,6 +67,7 @@ in `docs/` (not published).
 uv sync
 cp .env.example .env && scripts/set_secret.sh NVIDIA_API_KEY   # in your own terminal; keys are never shown
 uv run pytest -q                                               # offline: the stub model, local test servers
+tests/e2e_restart.sh                                           # offline: kill -9 at every outbox state, then restart
 uv run python scripts/smoke_models.py --backups                # live: one tiny call per model
 uv run python scripts/render.py                                # OFFER.md and RULES.md from the registry
 uv run python scripts/check_evidence.py                        # every claim's file exists at a pushed commit

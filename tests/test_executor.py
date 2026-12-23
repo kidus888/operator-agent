@@ -3,68 +3,14 @@
 Done when (plan, T8): one prospect goes from new to a booked call. Also: each agent sees only its own tools, the model
 never chooses an address or a price, approvals are the owner's records and are checked again when they come back, a
 run stops at the kill switch, and the trace never holds a message's text."""
-import asyncio
 import json
-from pathlib import Path
 
 import pytest
 
 import scripted_agents
 from opagent import registry
-from opagent.clock import VirtualClock, in_windows, offset, parse
-from opagent.dispatch import Dispatcher
-from opagent.executor import Executor
-from opagent.inbox import Inbox
-from opagent.memory import Memory
-from opagent.outbox import Outbox
-from opagent.people import People
-from opagent.services.channels import local_ports
-from opagent.services.local import LocalWorld
-from opagent.spend import Spend
-from opagent.store import Store
-
-SEED = registry.load()
-OWNER = SEED.owners["developer"]
-DANA = "dana@quillfern.example"
-
-
-class System:
-    """Everything wired together on a temporary folder, as the CLI will wire it (T12)."""
-
-    def __init__(self, tmp: Path, models, *, factory_url=None, factory_secret="", mode="team"):
-        self.store = Store(tmp / "state.db")
-        registry.seed_store(self.store)
-        self.clock = VirtualClock(self.store, start="2026-12-28T06:00:00Z")          # Monday 09:00 at +03:00
-        self.world = LocalWorld(tmp / "world.db", self.clock, OWNER)
-        self.ports = local_ports(self.world, factory_url=factory_url, factory_secret=factory_secret, run_id="test")
-        self.memory, self.people = Memory(self.store, self.clock, OWNER), People(self.store, self.clock)
-        self.spend = Spend(self.store, self.clock, OWNER)
-        self.outbox = Outbox(self.store, self.clock, people=self.people, memory=self.memory, owner_id="developer",
-                             spend=self.spend)
-        self.trace_dir = tmp / "traces"
-        self.executor = Executor(self.store, self.clock, owner_id="developer", models=models, spend=self.spend,
-                                 memory=self.memory, people=self.people, outbox=self.outbox, ports=self.ports,
-                                 trace_dir=self.trace_dir)
-        self.inbox = Inbox(self.store, self.clock, people=self.people, memory=self.memory, spend=self.spend,
-                           executor=self.executor)
-        self.dispatch = Dispatcher(self.store, self.clock, executor=self.executor, inbox=self.inbox, outbox=self.outbox,
-                                   people=self.people, memory=self.memory, mode=mode)
-        self.world.add_company("quillfern", "Quillfern Analytics", sector="analytics", stack="Python (Django)",
-                               notes="refund-approval service with a backlog of rule changes")
-        self.world.add_person("p-dana", "quillfern", "Dana Reyes", DANA, role="engineering lead")
-
-    def go(self, coro):
-        return asyncio.run(coro)
-
-    def quiet(self):
-        return self.go(self.dispatch.until_quiet(self.ports))
-
-    def approvals(self):
-        return self.world.db.all("SELECT * FROM approvals ORDER BY at")
-
-    def trace(self):
-        path = self.trace_dir / "steps.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+from opagent.clock import in_windows, offset, parse
+from wiring import DANA, OWNER, System
 
 
 @pytest.fixture

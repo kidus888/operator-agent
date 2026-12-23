@@ -1,0 +1,31 @@
+# tests/e2e_restart.sh, 2026-12-23T09:37Z, commit base 7ee20ac plus the T9 changes
+ok   kill -9 at pending for send:p-dana:first
+ok   kill -9 at sending for send:p-dana:first
+ok   kill -9 at sent for send:p-dana:first
+ok   kill -9 at done for send:p-dana:first
+ok   kill -9 at pending for approval:332be0d16fdf1d79d72019c2e79d12aa
+ok   kill -9 at sending for approval:332be0d16fdf1d79d72019c2e79d12aa
+ok   kill -9 at sent for approval:332be0d16fdf1d79d72019c2e79d12aa
+ok   kill -9 at done for approval:332be0d16fdf1d79d72019c2e79d12aa
+ok   kill -9 at pending for book:p-dana:1
+ok   kill -9 at sending for book:p-dana:1
+ok   kill -9 at sent for book:p-dana:1
+ok   kill -9 at done for book:p-dana:1
+ok   kill -9 at pending for order:quillfern:delivery-harness:v1
+ok   kill -9 at sending for order:quillfern:delivery-harness:v1
+ok   kill -9 at sent for order:quillfern:delivery-harness:v1
+ok   kill -9 at done for order:quillfern:delivery-harness:v1
+ok   kill -9 at pending for notify:book:p-dana:1
+ok   kill -9 at sending for notify:book:p-dana:1
+ok   kill -9 at sent for notify:book:p-dana:1
+ok   kill -9 at done for notify:book:p-dana:1
+ok   kill -9 at pending for pipeline:p-dana:qualified
+ok   kill -9 at sending for pipeline:p-dana:qualified
+ok   kill -9 at sent for pipeline:p-dana:qualified
+ok   kill -9 at done for pipeline:p-dana:qualified
+ok   kill -9 at handled for run-research-02814e336d
+ok   kill -9 at handled for run-outreach-e5be17ad29
+ok   kill -9 at handled for run-conversation-e9bd2530fe
+ok   kill -9 at handled for run-pilot-97f405462a
+ok   kill -9 at handled for run-lead-dd69452773
+29 kills, each restarted: 0 duplicate sends, 0 duplicate orders, 0 lost actions (work: <work>)

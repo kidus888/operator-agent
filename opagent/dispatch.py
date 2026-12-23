@@ -6,22 +6,36 @@ to the solo agent instead.
 
 `step(ports)` reads what came in (mail, the owner's decisions and commands), runs the agents for each pending event in
 order, and carries out the outbox. An event whose subject is busy (another agent holds its lease) stays pending for the
-next step. `until_quiet` repeats steps until nothing is left to do. T9 adds the scheduler (timers in virtual time) and
-the heartbeat.
+next step. `until_quiet` repeats steps until nothing is left to do.
+
+A service that is down while it is read (mail, decisions, the owner's channel) is noted in the step's report and read
+again next step; the rest of the step goes on.
+
+With a scheduler (opagent/scheduler.py), each step beats once after the inbox is read and before any event runs: a
+reply read in this step cancels its follow-up timer before the timer could fire. Without one, nothing falls due by
+time (the event path alone, as the T8 tests drive it); the CLI and the sales week runner always pass one.
+
+The kill switch: while it is on, no event runs (each stays pending, for when the owner resumes), the outbox sends
+nothing, and the heartbeat raises what falls due but tells the owner nothing; the executor checks again before each
+turn. A run that a crash or the kill switch stopped part-way resumes from its checkpoint when its event runs again.
 """
 from __future__ import annotations
 
 import json
 
 from . import registry
+from .services.ports import ServiceDown
 
 
 class Dispatcher:
-    def __init__(self, store, clock, *, executor, inbox, outbox, people, memory, mode: str = "team"):
+    def __init__(self, store, clock, *, executor, inbox, outbox, people, memory, mode: str = "team", scheduler=None):
         if mode not in ("team", "solo"):
             raise ValueError(mode)
         self.store, self.clock, self.executor, self.inbox, self.outbox = store, clock, executor, inbox, outbox
-        self.people, self.memory, self.mode = people, memory, mode
+        self.people, self.memory, self.mode, self.scheduler = people, memory, mode, scheduler
+
+    def killed(self) -> str | None:
+        return self.executor.spend.killed()
 
     def agents_for(self, kind: str) -> list[str]:
         if self.mode == "solo":
@@ -58,9 +72,17 @@ class Dispatcher:
         return row
 
     async def step(self, ports) -> dict:
-        report = {"mail": await self.inbox.mail(ports), "decisions": await self.inbox.decisions(ports),
-                  "owner": await self.inbox.owner(ports), "runs": [], "sent": []}
+        report = {"down": {}, "beat": None, "runs": [], "sent": []}
+        for name in ("mail", "decisions", "owner"):          # a service that is down is read again next step
+            try:
+                report[name] = await getattr(self.inbox, name)(ports)
+            except ServiceDown as e:
+                report[name], report["down"][name] = [], str(e)[:300]
+        if self.scheduler is not None:
+            report["beat"] = self.scheduler.beat(tell=not self.killed())
         for ev in self.store.all("SELECT * FROM events WHERE state='pending' ORDER BY id"):
+            if self.killed():                         # the rest stay pending until the owner resumes
+                break
             agents = self.agents_for(ev["kind"])
             if not agents:
                 self._close(ev, "skipped", f"no agent's record lists {ev['kind']}")
@@ -69,20 +91,41 @@ class Dispatcher:
             trigger = {"kind": ev["kind"], "key": ev["key"], **payload}
             busy = False
             for agent in agents:
-                result = await self.executor.run(agent, ev["subject"], trigger)
+                result = await self.executor.run(agent, ev["subject"], trigger, run_id=self._unfinished(agent, ev["key"]))
                 report["runs"].append({"event": ev["key"], "agent": agent, **{k: result[k] for k in ("run_id", "state")}})
-                busy = busy or result["state"] == "busy"
+                busy = busy or result["state"] == "busy" or (result["state"] == "stopped" and bool(self.killed()))
             if not busy:
                 self._close(ev, "done", ", ".join(agents))
         report["sent"] = await self.outbox.drain(ports)
         return report
+
+    def _unfinished(self, agent: str, event_key: str) -> str | None:
+        """The run of `agent` for this event that a crash (still `running`) or the kill switch (`stopped` by it) left
+        part-way: it resumes from its checkpoint, under its own id, so it holds its own lease."""
+        r = self.store.one("SELECT run_id FROM runs WHERE agent=? AND json_extract(trigger, '$.key')=? AND "
+                           "(state='running' OR (state='stopped' AND stop_reason NOT LIKE 'BudgetExceeded%')) "
+                           "ORDER BY started_at DESC LIMIT 1", agent, event_key)
+        return r["run_id"] if r else None
 
     def _close(self, ev: dict, state: str, note: str) -> None:
         self.store.execute("UPDATE events SET state=?, handled_at=?, note=? WHERE id=?", state, self.clock.iso(), note,
                            ev["id"])
 
     def quiet(self) -> bool:
-        return not self.store.one("SELECT 1 FROM events WHERE state='pending'") and not self.outbox.pending()
+        """Nothing left to do now: no pending event, no row due in the outbox, nothing a crash left in `sending`, and no
+        timer due. While the kill switch is on, nothing can be done, so it is quiet."""
+        if self.killed():
+            return True
+        now = self.clock.iso()
+        return (not self.store.one("SELECT 1 FROM events WHERE state='pending'") and not self.outbox.pending()
+                and not self.store.one("SELECT 1 FROM outbox WHERE state='sending' AND (next_at IS NULL OR next_at <= ?)",
+                                       now)
+                and not (self.scheduler and self.store.one("SELECT 1 FROM timers WHERE state='pending' AND due_at <= ?",
+                                                           now)))
+
+    def next_due(self) -> str | None:
+        """When something next falls due in virtual time (the scheduler's answer), for a runner that jumps the clock."""
+        return self.scheduler.next_due() if self.scheduler else self.outbox.next_due()
 
     async def until_quiet(self, ports, *, max_steps: int = 10) -> list[dict]:
         steps = []

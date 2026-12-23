@@ -211,7 +211,7 @@ class Memory:
         return self.store.one("SELECT * FROM commitments WHERE key=?", key)
 
     def overdue(self) -> list[dict]:
-        """Open commitments past their due time (the heartbeat reads this, T11)."""
+        """Open commitments past their due time (the heartbeat raises `commitment.due` for ours)."""
         return [c for c in self.open_commitments() if parse(c["due_at"]) <= self.clock.now()]
 
     async def extract(self, message: dict, *, models=None, run=None) -> list[dict]:

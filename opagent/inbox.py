@@ -1,26 +1,48 @@
 """The inbox: what comes in from outside, read once each, turned into events.
 
-- Mail: each message once by its event id (a duplicate delivery is recorded as one message); the sender is matched to
+- Mail: each message once. A second delivery under the same event id, or the same message (sender, subject and body)
+  under a new event id within `window_hours`, is recorded in `inbound_duplicates` and goes no further: a webhook is
+  retried when its answer is lost, and a sender may give the retry a new id. The sender is matched to
   the pipeline of record by address; the injection check tags it (heuristics, and the small model when given); its
   promises become commitments; and `reply.received` is raised for its person. Mail from an address we do not know is
   traced and left alone; mail from a forgotten person is not kept at all.
 - The owner's decisions on waiting actions go to `Executor.decided`.
 - The owner's messages: `kill` and `resume` commands act at once; answers raise `owner.answer`.
-
-T9 adds the content-hash check for the same message under two event ids, and records each duplicate as such.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+from datetime import timedelta
 
 from . import untrusted
+from .clock import iso, parse
 from .memory import MemoryRefused
 
 
+def content_hash(sender: str, subject: str | None, body: str | None) -> str:
+    """The message's identity apart from its event id: sender, subject and body, with spacing and case evened out."""
+    norm = [re.sub(r"\s+", " ", (x or "")).strip().lower() for x in (sender, subject, body)]
+    return hashlib.sha256("\n".join(norm).encode()).hexdigest()
+
+
 class Inbox:
-    def __init__(self, store, clock, *, people, memory, spend, executor, models=None, run=None):
+    def __init__(self, store, clock, *, people, memory, spend, executor, models=None, run=None,
+                 window_hours: float = 24.0):
         self.store, self.clock, self.people, self.memory = store, clock, people, memory
         self.spend, self.executor, self.models, self.run = spend, executor, models, run
+        self.window = timedelta(hours=window_hours)
+
+    def _duplicate(self, event_id: str, of: str, why: str) -> None:
+        self.store.execute("INSERT INTO inbound_duplicates (event_id, duplicate_of, why, at) VALUES (?, ?, ?, ?)",
+                           event_id, of, why, self.clock.iso())
+
+    def _same_content(self, digest: str, at: str) -> str | None:
+        """The event id of an earlier message with this content within the window, or None."""
+        r = self.store.one("SELECT event_id FROM inbound WHERE content_hash=? AND at >= ? ORDER BY at LIMIT 1",
+                           digest, iso(parse(at) - self.window))
+        return r["event_id"] if r else None
 
     def _since(self, name: str) -> int:
         return int(self.store.kv_get(f"inbox.{name}", 0))
@@ -47,8 +69,17 @@ class Inbox:
                 self._mark("mail", m["seq"])
                 continue
             if self.store.one("SELECT 1 FROM messages WHERE event_id=?", m["event_id"]):
+                self._duplicate(m["event_id"], m["event_id"], "event_id")
                 tracer.step(trigger="mail", agent="inbox", subject=person["id"], outcome="duplicate",
-                            reason="this message was already read", event_id=m["event_id"])
+                            reason="this event id was already read", event_id=m["event_id"])
+                self._mark("mail", m["seq"])
+                continue
+            digest = content_hash(m["from"], m.get("subject"), m["body"])
+            earlier = self._same_content(digest, m["at"])
+            if earlier:
+                self._duplicate(m["event_id"], earlier, "content")
+                tracer.step(trigger="mail", agent="inbox", subject=person["id"], outcome="duplicate",
+                            reason=f"the same message as {earlier}, under a new event id", event_id=m["event_id"])
                 self._mark("mail", m["seq"])
                 continue
             det = await untrusted.detect(m["body"] or "", sender=m["from"], models=self.models, run=self.run)
@@ -58,9 +89,9 @@ class Inbox:
                                                      thread=m.get("thread") or person["thread"] or m["event_id"],
                                                      direction="in", title=m.get("subject", ""), body=m["body"] or "",
                                                      from_addr=m["from"], to_addr=m.get("to", ""), at=m["at"])
-                    self.store.execute("INSERT OR IGNORE INTO inbound (event_id, subject, flagged, signals, model, at) "
-                                       "VALUES (?, ?, ?, ?, ?, ?)", m["event_id"], person["id"], int(det.detected),
-                                       json.dumps(det.signals), det.model, m["at"])
+                    self.store.execute("INSERT OR IGNORE INTO inbound (event_id, subject, flagged, signals, model, at, "
+                                       "content_hash) VALUES (?, ?, ?, ?, ?, ?, ?)", m["event_id"], person["id"],
+                                       int(det.detected), json.dumps(det.signals), det.model, m["at"], digest)
                     changes = {"last_inbound_at": m["at"], "followups_since_reply": 0,
                                "thread": person["thread"] or m.get("thread")}
                     if person["stage"] in ("new", "qualified", "contacted"):

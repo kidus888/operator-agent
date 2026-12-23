@@ -98,6 +98,10 @@ def conversation(system, user):
 
 @script(PREFIX + "pilot agent")
 def pilot(system, user):
+    if "Event: order.status" in user:
+        if "## This run so far" in user:
+            return reply("The order's state is recorded; nothing to tell the customer yet.")
+        return reply("A poll: read the order's state.", [{"tool": "order_status", "args": {}}], done=False)
     if "## This run so far" in user:
         return reply("The order waits for the owner.")
     return reply("Order the pilot they agreed to.", [

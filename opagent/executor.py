@@ -34,7 +34,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from . import policy, registry, tools
+from . import outbox as outbox_module, policy, registry, tools
 from .clock import add_business_days, iso, offset, parse
 from .context import Assembler, ContextError
 from .llm import BudgetExceeded, Killed
@@ -213,8 +213,9 @@ class Executor:
                 tracer.step(trigger=trigger["kind"], agent=who, subject=subject, outcome="busy", reason=str(e))
                 return {"run_id": run_id, "state": "busy", "reason": str(e)}
         prior = self.store.one("SELECT * FROM runs WHERE run_id=?", run_id)
-        if prior and prior["state"] == "running":
+        if prior and prior["state"] in ("running", "stopped"):        # a crash or the kill switch stopped it mid-way
             cp = json.loads(prior["checkpoint"])
+            self._save(run_id, state="running", stop_reason=None)
         else:
             cp = {"turn": 0, "turns": []}
             self.store.execute("INSERT INTO runs (run_id, agent, agent_version, subject, trigger, state, turn, checkpoint, "
@@ -227,6 +228,10 @@ class Executor:
         state, reason = "done", ""
         try:
             while cp["turn"] < record["model"]["max_turns"]:
+                killed = self.spend.killed()                    # before every model call, however Models was built
+                if killed:
+                    state, reason = "stopped", killed
+                    break
                 person = self.people.get(subject) if subject else None
                 if subject and person is None:
                     state, reason = "failed", f"no person {subject} in the pipeline"
@@ -267,6 +272,11 @@ class Executor:
                     results.append(self._out(tracer, turn_id, who, subject, trigger, None, None, "refused", [
                         f"your answer had {', '.join(stray)} outside any action, so nothing was done: put each action "
                         'in "actions" as {"tool": "<name>", "args": {...}}'], fixable=True))
+                killed = self.spend.killed()
+                if killed:     # pulled during this turn: the turn is not kept, so on resume it is done again and what
+                    state, reason = "stopped", killed           # the switch refused is not lost (keys make it once)
+                    break
+                outbox_module.probe("handled", {"kind": agent_id, "key": run_id})
                 cp["turns"].append({"note": answer.get("note", ""), "results": results})
                 cp["turn"] += 1
                 self._save(run_id, turn=cp["turn"], checkpoint=cp)
@@ -280,6 +290,12 @@ class Executor:
                     break
             else:
                 reason = f"max_turns ({record['model']['max_turns']}) reached"
+        except Exception as e:                # a bug: failed, not resumed (it would fail the same way again)
+            state, reason = "failed", f"error: {type(e).__name__}: {e}"[:300]
+            raise
+        except BaseException as e:            # interrupted (Ctrl-C, a cancelled task): it resumes from its checkpoint
+            state, reason = "running", f"interrupted: {type(e).__name__}"
+            raise
         finally:
             self._save(run_id, state=state, stop_reason=reason)
             if subject:

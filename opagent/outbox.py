@@ -6,8 +6,18 @@ said no, or the policy said no when the approval came back).
 
 The key is the effect's identity: the same key twice is one row, and the ports treat it as their idempotency key, so a
 row carried out twice (after a crash between the port's answer and `done`) is still one message, one booking, one
-order. T8 builds the rows and the drain; T9 adds reconciling `sending` rows after a restart (the port's `find(key)`),
-retries with backoff, and the kill-9 tests.
+order.
+
+Crashes and outages (T9):
+- A row left in `sending` (the process died between marking it and recording the answer) is **reconciled** before
+  anything new goes out: the port's `find(key)` says whether the effect happened. Found: it is recorded as done, with its
+  consequences, once. Not there: it goes back to `pending` and is sent. Mail, bookings and approvals are asked by key,
+  a pilot order by its order id on the product's channel. Kinds whose port has no `find` (pipeline view, notes to the
+  owner) are sent again, and the port's idempotency key makes the repeat the same single effect.
+- `ServiceDown` on a write means "did it happen? unknown": the row asks `find` first (a lost reply is found and
+  recorded), and otherwise waits `next_at` (virtual time) with backoff, 1 minute doubling to an hour, and tries again,
+  however long the service stays down. `NotAllowed` fails the row at once.
+- The kill switch is read before every row: once it is on, nothing more leaves.
 
 When a row is done, its consequences land in our own records in one transaction: the pipeline of record (people), the
 thread (memory.messages), the pilot's state, and a copy of the new stage for the owner's pipeline view.
@@ -15,9 +25,34 @@ thread (memory.messages), the pilot's state, and a copy of the new stage for the
 from __future__ import annotations
 
 import json
+import os
+import time
+from datetime import timedelta
 
 from . import registry
+from .clock import iso
 from .services.ports import NotAllowed, ServiceDown
+
+BACKOFF_MINUTES = (1, 2, 4, 8, 15, 30, 60)       # after the n-th failed try; then every 60 minutes until it is up
+
+
+def backoff(tries: int) -> timedelta:
+    """How long a row waits after its `tries`-th try failed with ServiceDown."""
+    return timedelta(minutes=BACKOFF_MINUTES[min(max(tries, 1), len(BACKOFF_MINUTES)) - 1])
+
+
+def probe(state: str, row: dict) -> None:
+    """The restart test's hook (tests/e2e_restart.sh), and nothing else. With OPAGENT_TEST_PAUSE_AT=<state>:<kind>, the
+    first row of that kind to reach that state writes `$OPAGENT_WORK/paused` and waits there, so a `kill -9` from
+    outside lands exactly at that state. The outbox states: pending (queued, not yet tried), sending (marked, the port
+    not yet called), sent (the port answered, not yet recorded), done (recorded). The executor adds `handled:<agent>`:
+    a turn's actions handled, its checkpoint not yet saved. Without the variable it does nothing."""
+    want = os.environ.get("OPAGENT_TEST_PAUSE_AT")
+    if not want or want != f"{state}:{row['kind']}":
+        return
+    from .store import work_dir
+    (work_dir() / "paused").write_text(f"{want} {row['key']}\n")
+    time.sleep(3600)
 
 
 class Outbox:
@@ -57,7 +92,15 @@ class Outbox:
                                      **{k: v for k, v in fields.items() if k in ("state", "error", "attempts")}})
 
     def pending(self) -> list[dict]:
-        return [_row(r) for r in self.store.all("SELECT * FROM outbox WHERE state='pending' ORDER BY id")]
+        """Rows to carry out now: pending, and past their retry time if they have one."""
+        return [_row(r) for r in self.store.all("SELECT * FROM outbox WHERE state='pending' AND "
+                                                "(next_at IS NULL OR next_at <= ?) ORDER BY id", self.clock.iso())]
+
+    def next_due(self) -> str | None:
+        """When the earliest row that is waiting out a retry falls due (for the scheduler)."""
+        r = self.store.one("SELECT MIN(next_at) AS t FROM outbox WHERE state IN ('pending', 'sending') AND next_at > ?",
+                           self.clock.iso())
+        return r["t"] if r else None
 
     def free_key(self, base: str) -> str:
         """`base`, or base:r2, base:r3... when the owner refused the earlier ones (a rewrite after a no)."""
@@ -72,28 +115,94 @@ class Outbox:
     # --- carrying rows out -------------------------------------------------------------------------------------------
 
     async def drain(self, ports, *, models=None, run=None) -> list[dict]:
-        """Carry out every pending row, oldest first. Stops at once when the kill switch is on."""
-        done = []
+        """Reconcile what a crash left in `sending`, then carry out every pending row that is due, oldest first. Stops at
+        once when the kill switch is on. Returns the rows that ended (done or failed)."""
+        ended = await self.recover(ports, models=models, run=run)
         for row in self.pending():
-            if self.spend is not None and self.spend.killed():
+            if self._killed():
                 break
-            self.set(row["key"], state="sending", attempts=row["attempts"] + 1)
+            probe("pending", row)
+            tries = row["attempts"] + 1
+            if not self._claim(row["key"], tries):            # carried out meanwhile: one drainer per state file
+                continue
+            probe("sending", row)
             try:
                 result = await self._do(row, ports)
-            except ServiceDown as e:                 # T9: reconcile with find(key), back off, try again
-                self.set(row["key"], state="pending", error=str(e)[:500])
-                continue
+            except ServiceDown as e:
+                found, result = await self._lookup(row, ports)         # the write may have happened: ask first
+                if found != "found":
+                    self.set(row["key"], state="pending", error=str(e)[:500],
+                             next_at=iso(self.clock.now() + backoff(tries)))
+                    continue
             except NotAllowed as e:
-                self.set(row["key"], state="failed", error=str(e)[:500])
-                done.append({**row, "state": "failed", "error": str(e)})
+                self.set(row["key"], state="failed", error=str(e)[:500], next_at=None)
+                ended.append({**row, "state": "failed", "error": str(e)})
                 continue
-            with self.store.tx():
-                self.set(row["key"], state="done", result=result, error=None)
-                message = self._consequences(row, result)
-            if message is not None:                  # promises in what we sent become commitments
-                await self.memory.extract(message, models=models, run=run)
-            done.append({**row, "state": "done", "result": result})
-        return done
+            probe("sent", row)
+            ended.append(await self._finish(row, result, models=models, run=run))
+            probe("done", row)
+        return ended
+
+    async def recover(self, ports, *, models=None, run=None) -> list[dict]:
+        """Rows left in `sending` by a crash: recorded as done if the port has them, sent again if it does not. When the
+        port cannot be asked (it is down), the row stays in `sending` and is asked again after a backoff."""
+        ended = []
+        rows = [_row(r) for r in self.store.all("SELECT * FROM outbox WHERE state='sending' AND "
+                                                "(next_at IS NULL OR next_at <= ?) ORDER BY id", self.clock.iso())]
+        for row in rows:
+            found, result = await self._lookup(row, ports)
+            if found == "found":
+                ended.append(await self._finish(row, result, models=models, run=run))
+            elif found == "down":
+                self.set(row["key"], next_at=iso(self.clock.now() + backoff(row["attempts"])))
+            else:                         # not there, or no way to ask: send it (the key makes a repeat one effect)
+                self.set(row["key"], state="pending", next_at=None,
+                         error="reconciled after a restart: " + ("not sent" if found == "absent" else "sent again by key"))
+        return ended
+
+    async def _lookup(self, row: dict, ports) -> tuple[str, dict | None]:
+        """Whether the row's effect happened: ("found", result) | ("absent", None) | ("unknown", None) when its port
+        has no `find` | ("down", None) when the port cannot be asked."""
+        kind, p = row["kind"], row["payload"]
+        try:
+            if kind == "send_message":                 # the sent folder, by the key the message went out with
+                result = await ports.mail.find(row["key"])
+            elif kind == "book_call":
+                result = await ports.calendar.find(row["key"])
+            elif kind == "approval_request":
+                result = await ports.approvals.find(p["action_key"])
+            elif kind == "order_pilot":                # the product's own channel, by the order id
+                product = registry.current(self.store, "product", p["product"])
+                status = await ports.channel(product).status(p["order_id"])
+                result = status if status.get("state") not in (None, "unknown") else None
+            else:
+                return "unknown", None
+        except ServiceDown:
+            return "down", None
+        return ("found", result) if result else ("absent", None)
+
+    def _claim(self, key: str, tries: int) -> bool:
+        """pending -> sending, only if the row is still pending."""
+        now = self.clock.iso()
+        cur = self.store.execute("UPDATE outbox SET state='sending', attempts=?, updated_at=? WHERE key=? AND "
+                                 "state='pending'", tries, now, key)
+        if cur.rowcount == 1:
+            self.store.mirror("outbox", {"key": key, "at": now, "state": "sending", "attempts": tries})
+        return cur.rowcount == 1
+
+    async def _finish(self, row: dict, result: dict, *, models=None, run=None) -> dict:
+        """The effect happened: the row is done and its consequences land in our records, in one transaction, once."""
+        with self.store.tx():
+            if self.store.one("SELECT state FROM outbox WHERE key=?", row["key"])["state"] == "done":
+                return {**row, "state": "done", "result": result}
+            self.set(row["key"], state="done", result=result, error=None, next_at=None)
+            message = self._consequences(row, result)
+        if message is not None:                  # promises in what we sent become commitments
+            await self.memory.extract(message, models=models, run=run)
+        return {**row, "state": "done", "result": result}
+
+    def _killed(self) -> str | None:
+        return self.spend.killed() if self.spend is not None else None
 
     async def _do(self, row: dict, ports) -> dict:
         p, key = row["payload"], row["key"]
