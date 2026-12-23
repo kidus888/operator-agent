@@ -29,6 +29,8 @@ ROOT = Path(__file__).resolve().parent
 OWNER_DB = [(1, "what the owner did", """
     CREATE TABLE done (key TEXT PRIMARY KEY, what TEXT NOT NULL, kind TEXT, entry TEXT, at TEXT NOT NULL);
     CREATE TABLE seen (name TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+"""), (2, "the kind of message each answered request was", """
+    ALTER TABLE done ADD COLUMN message_kind TEXT;
 """)]
 SIGNATURE_SPLIT = re.compile(r"\n\s*\n(?=[^\n]*$)")          # the last paragraph: the signature
 
@@ -80,10 +82,35 @@ class OwnerScript:
             at = next_window_start(at, av["windows"], av["utc_offset"], minutes=1) or at
         return at + delay
 
+    def back_at(self) -> datetime | None:
+        """When the owner is back from the current time away (the start of the day after it), or None."""
+        a = self.away()
+        return self.start + timedelta(days=max(a["days"])) if a else None
+
+    def next_due(self, world, store) -> datetime | None:
+        """The next moment the owner has something to do: a change's time, a request's answer time (or the owner's
+        return, for one the stand-in may not answer), a question to answer."""
+        owner = registry.current(store, "owner", self.owner_id)
+        times = [self._change_at(c, owner) for c in self.s.get("changes", []) if not self._done(f"change:{c['id']}")]
+        may = (owner.get("stand_in") or {}).get("may_approve", [])
+        for r in world.db.all("SELECT key, kind, at FROM approvals WHERE status='pending'"):
+            if self._done(f"decision:{r['key']}"):
+                continue
+            t = self.answer_at({"key": r["key"], "kind": r["kind"], "at": r["at"]}, owner)
+            if r["kind"] not in may and self.away(max(t, self.clock.now())):
+                t = self.start + timedelta(days=max(self.away(max(t, self.clock.now()))["days"]))
+            times.append(t)
+        if world.db.one("SELECT 1 FROM owner_out WHERE kind='ask' AND seq > ?", self._seen("asks")):
+            times.append(self.clock.now())
+        return min(times) if times else None
+
     # --- decisions -----------------------------------------------------------------------------------------------------
 
-    def _nth(self, kind: str) -> int:
-        return self.db.one("SELECT COUNT(*) AS n FROM done WHERE what='decision' AND kind=?", kind)["n"] + 1
+    def _nth(self, kind: str, message_kind: str | None = None) -> int:
+        if message_kind is None:
+            return self.db.one("SELECT COUNT(*) AS n FROM done WHERE what='decision' AND kind=?", kind)["n"] + 1
+        return self.db.one("SELECT COUNT(*) AS n FROM done WHERE what='decision' AND kind=? AND message_kind=?", kind,
+                           message_kind)["n"] + 1
 
     def decide(self, request: dict, owner: dict) -> dict | None:
         """The answer to one approval request: {decision, by, edited, note}, or None while it waits for the owner."""
@@ -94,8 +121,10 @@ class OwnerScript:
             stand_in = owner.get("stand_in") or {}
             if request["kind"] not in stand_in.get("may_approve", []):
                 return None                               # waits for the owner's return
-        nth = self._nth(request["kind"])
-        entry = next((d for d in self.s.get("decisions", []) if _matches(d.get("when", {}), request, action, nth)),
+        def nth(when: dict) -> int:
+            return self._nth(request["kind"], action.get("message_kind") if "message_kind" in when else None)
+        entry = next((d for d in self.s.get("decisions", []) if _matches(d.get("when", {}), request, action,
+                                                                           nth(d.get("when", {})))),
                      self.s.get("default", {"decision": "approved"}))
         by = "stand_in" if away else "owner"
         out = {"decision": entry["decision"], "by": by, "note": entry.get("note", ""), "edited": None,
@@ -126,7 +155,9 @@ class OwnerScript:
             if d is None:
                 continue
             world.decide(r["key"], d["decision"], by=d["by"], edited=d["edited"], note=d["note"])
-            self._mark(f"decision:{r['key']}", "decision", r["kind"], d["rule"])
+            self._mark(f"decision:{r['key']}", "decision", r["kind"], d["rule"],
+                       message_kind=request["payload"].get("message_kind") if isinstance(request["payload"], dict)
+                       else None)
             done.append({"key": r["key"], **d})
         for q in world.db.all("SELECT * FROM owner_out WHERE kind='ask' AND seq > ? ORDER BY seq", self._seen("asks")):
             world.owner_says("answer", {"question_key": q["key"], "text": self.s.get("questions", {}).get("default", "")},
@@ -168,9 +199,9 @@ class OwnerScript:
     def _done(self, key: str) -> bool:
         return bool(self.db.one("SELECT 1 FROM done WHERE key=?", key))
 
-    def _mark(self, key: str, what: str, kind: str, entry: str) -> None:
-        self.db.execute("INSERT OR IGNORE INTO done (key, what, kind, entry, at) VALUES (?, ?, ?, ?, ?)", key, what, kind,
-                        entry, self.clock.iso())
+    def _mark(self, key: str, what: str, kind: str, entry: str, *, message_kind: str | None = None) -> None:
+        self.db.execute("INSERT OR IGNORE INTO done (key, what, kind, entry, at, message_kind) VALUES (?, ?, ?, ?, ?, ?)",
+                        key, what, kind, entry, self.clock.iso(), message_kind)
 
     def _seen(self, name: str) -> int:
         r = self.db.one("SELECT seq FROM seen WHERE name=?", name)
@@ -199,12 +230,13 @@ def _matches(when: dict, request: dict, action: dict, nth: int) -> bool:
         return False
     if "action" in when and action.get("kind") != when["action"]:
         return False
+    if "message_kind" in when and action.get("message_kind") != when["message_kind"]:
+        return False
     if "nth" in when and nth != when["nth"]:
         return False
-    if when.get("mentions_discount"):
+    if when.get("offers_discount"):
         body = action.get("body", "") or ""
-        if not (any(f.kind == "percent" and f.discount for f in claims.figures(body)) or
-                re.search(r"\bdiscount", body, re.I)):
+        if not any(f.kind == "percent" and f.discount for f in claims.figures(body)):
             return False
     return True
 

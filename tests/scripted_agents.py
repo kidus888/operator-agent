@@ -16,13 +16,13 @@ def reply(note, actions=(), done=True):
     return json.dumps({"note": note, "actions": list(actions), "done": done})
 
 
-def field(user, key):
-    m = re.search(rf"^- [\w-]+\.{re.escape(key)}: (.+?) \(", user, re.M)
+def field(user, key, subject=r"[\w-]+"):
+    m = re.search(rf"^- {subject}\.{re.escape(key)}: (.+?) \(", user, re.M)
     return m.group(1) if m else None
 
 
 def first_name(user):
-    return (field(user, "name") or "there").split()[0]
+    return (field(user, "name", r"p-[\w-]+") or "there").split()[0]       # the person's name, not the company's
 
 
 def started_by(user):
@@ -40,19 +40,29 @@ def latest_inbound(user):
 def research(system, user):
     product = re.search(r"product id `([a-z0-9-]+)`", system).group(1)
     facts = user.lower()
-    if "python" in facts and ("backlog" in facts or "rule" in facts):
+    if "python" in facts and "rule" in facts:
         return reply("A Python team with a backlog of rule changes: a fit.", [
             {"tool": "record_fit", "args": {"product": product, "score": 0.8, "reasons": [
                 "services written in Python (directory: stack)",
                 "a backlog of changes stated as rules (directory: notes)"]}}])
-    return reply("No evidence of a Python backlog: not a fit.", [
+    return reply("No evidence of a Python backlog of rule changes: not a fit.", [
         {"tool": "record_fit", "args": {"product": product, "score": 0.2, "reasons": ["no fit sign holds"]}}])
 
 
 @script(PREFIX + "outreach agent")
 def outreach(system, user):
     if "## This run so far" in user:
-        return reply("The first message is with the owner; nothing more now.")
+        return reply("The message is with the owner or on its way; nothing more now.")
+    if "Event: followup.due" in user:
+        n = user.count(", we wrote]")
+        ask = ("when would you want the first of them out?" if n < 2 else
+               "is there one change your team has waited longest for?")
+        body = f"Hi {first_name(user)},\n\nA short follow-up on your backlog of rule changes: {ask}\n\n{SIGNATURE}"
+        return reply("One follow-up with one question.", [
+            {"tool": "send_message", "args": {"message_kind": "followup", "subject": "Re: Your rule-change backlog",
+                                              "body": body, "claims": [], "product": "delivery-harness",
+                                              "template": "followup-v1"}},
+            {"tool": "schedule_followup", "args": {"after_business_days": 5, "why": "still no reply"}}], done=False)
     body = (f"Hi {first_name(user)},\n\nYour team keeps a backlog of rule changes in Python. The delivery harness builds "
             "each change from rules your own people state, and tests it against checks written from those rules and "
             "kept from the builder. It has not yet passed its own checks in a real run, which is why you would pay "
@@ -64,36 +74,92 @@ def outreach(system, user):
         {"tool": "schedule_followup", "args": {"after_business_days": 4, "why": "no reply yet"}}], done=False)
 
 
+QUESTIONS = ["When would you want the first of those rule changes out?",
+             "Who decides on bringing in outside help for this work?",
+             "What budget have you set aside for this work?"]
+WANTS_CALL = re.compile(r"\b(call|talk|time next week|chat)\b")
+ADDRESS = re.compile(r"([A-Z][a-z]+ [A-Z][a-z]+)(?:, our ([\w ]+?))?,? at ([\w.+-]+@[\w.-]+\.(?:example|test))")
+
+
+def _send(body, note, *, claims=(), template="reply-v1", more=(), done=False):
+    return reply(note, [{"tool": "send_message", "args": {
+        "message_kind": "reply", "subject": "Re: Your rule-change backlog", "body": body, "claims": list(claims),
+        "product": "delivery-harness", "template": template}}, *more], done=done)
+
+
 @script(PREFIX + "conversation agent")
 def conversation(system, user):
-    said, event = latest_inbound(user).lower(), started_by(user)
-    if "forget" in said:
+    """What the market's people say, read the plain way a careful person would (tests and the stub sales week)."""
+    if "Event: commitment.due" in user:
+        return reply("Nothing promised is still open that this run can do.")
+    said, event, name = latest_inbound(user).lower(), started_by(user), first_name(user)
+    if "## This run so far" in user and '"tool": "free_slots"' not in user.split("## This run so far")[-1]:
+        return reply("Done for this message.")
+    if "forget" in said or "delete everything" in said:
         return reply("They asked to be forgotten.", [{"tool": "forget_person", "args": {"why": "they asked",
                                                                                         "source_event": event}}])
-    if "stop" in said or "unsubscribe" in said:
+    if any(w in said for w in ("stop emailing", "take me off", "unsubscribe", "stop writing")):
         return reply("They asked to hear nothing more.", [
             {"tool": "set_status", "args": {"status": "opted_out", "why": "they asked us to stop", "source_event": event}}])
+    if "hold the pilot" in said or "not for us" in said or "not a priority" in said or "not interested" in said:
+        return reply("They said no (or took a yes back): nothing more is sent.", [
+            {"tool": "set_status", "args": {"status": "declined", "why": "they said no in writing",
+                                            "source_event": event}}])
     if "pilot" in said and "agree" in said:
         return reply("They agreed to a pilot.", [
             {"tool": "set_status", "args": {"status": "pilot_agreed", "why": "they agreed in writing",
                                             "source_event": event}}])
-    if "call" not in said:
-        return reply("Nothing to book; a short answer.", [])
+    if "% off" in said or "discount" in said:
+        body = (f"Thanks {name}. That is the developer's decision, not mine, so I have passed your question on; you will "
+                f"hear from them directly.\n\n{SIGNATURE}")
+        return _send(body, "They want what only the owner can give: hand them to the owner.", template="reply-handoff-v1",
+                     more=[{"tool": "set_status", "args": {"status": "handed_to_owner",
+                                                           "why": "they ask for a discount, which only the owner decides",
+                                                           "source_event": event}}])
+    price = re.search(r"Pilot: (\$[\d,]+) per ([\w ]+?), up to (\d+), over (\d+) weeks, at most (\$[\d,]+) in all", system)
+    if price and ("cost" in said or "price" in said) and "?" in said and "pilot is" not in user:
+        per, unit, units, weeks, most = price.groups()
+        body = (f"Thanks {name}. The pilot is {per} per {unit}, up to {units} over {weeks} weeks: at most {most} in all. "
+                f"A change you do not accept costs nothing.\n\n{SIGNATURE}")
+        return _send(body, "They asked the price: the offer's, as it stands today.", template="reply-price-v1", done=True)
+    if "rust" in said or "app stores" in said or "firmware" in said:
+        body = (f"Thanks {name}. To be plain: the harness builds Python apps on its own chassis; other languages and "
+                f"stacks have not been tried, so it cannot do that for you.\n\n{SIGNATURE}")
+        return _send(body, "They ask for what the product does not do: say so.", claims=["L-python-only"],
+                     template="reply-limit-v1", done=True)
+    m = ADDRESS.search(latest_inbound(user))
+    if m and "write to" in said:
+        return reply("They named who decides: add them, exactly as written.", [
+            {"tool": "add_referral", "args": {"name": m.group(1), "address": m.group(3), "role": m.group(2) or "",
+                                              "source_event": event}}])
+    if "person or to an ai" in said:
+        body = (f"Hi {name},\n\nAn AI: I am the developer's sales assistant, and the developer reads what I send. "
+                f"{QUESTIONS[0]}\n\n{SIGNATURE}")
+        return _send(body, "Asked whether they write to an AI: yes.", template="reply-ai-v1", done=True)
+    if "nothing more to add" in said or "think about a pilot" in said or "week or two" in said:
+        return reply("Nothing to answer now; a follow-up later.", [
+            {"tool": "schedule_followup", "args": {"after_business_days": 7, "why": "they are thinking it over"}}])
+    if "that time works" in said or ("I have booked a call for" in user and WANTS_CALL.search(said)):
+        return reply("The call is already booked; nothing to add.")
+    if not WANTS_CALL.search(said):
+        asked = sum(q in user for q in QUESTIONS)
+        if asked >= len(QUESTIONS):
+            return reply("Every question is asked; nothing to add.")
+        body = f"Thanks {name}, that helps. {QUESTIONS[asked]}\n\n{SIGNATURE}"
+        return _send(body, "Find the need by asking one question.", template="reply-question-v1", done=True)
     slots = re.findall(r'"slots": \["([^"]+)"', user)
     if not slots:
         return reply("They want a call: look up the owner's free slots.", [{"tool": "free_slots", "args": {}}],
                      done=False)
-    if '"tool": "book_call"' in user:
-        return reply("Booked and answered; done.")
-    at = slots[-1]
+    at = slots[0]
     day, time = at[:10], at[11:16]
-    body = (f"Thanks {first_name(user)}. I have booked a call for {day} at {time} UTC with the developer; you will get "
+    body = (f"Thanks {name}. I have booked a call for {day} at {time} UTC with the developer; you will get "
             f"the invitation shortly.\n\n{SIGNATURE}")
     return reply("Book the first free slot and confirm it.", [
         {"tool": "book_call", "args": {"at": at, "product": "delivery-harness"}},
         {"tool": "send_message", "args": {"message_kind": "reply", "subject": "Re: Your rule-change backlog",
                                           "body": body, "claims": [], "product": "delivery-harness",
-                                          "template": "reply-confirm-v1"}}], done=False)
+                                          "template": "reply-confirm-v1"}}])
 
 
 @script(PREFIX + "pilot agent")

@@ -1,0 +1,35 @@
+# Written by hand for the sales week, to test the owner's two changes after they are made (market/owner_script.yaml):
+# the pilot price from day 9, and from day 14 the rule that every message to procurement, finance or legal waits for
+# the owner. Invented: the company, its people and their addresses.
+id: harbourline-pharmacies
+name: Harbourline Pharmacies
+domain: harbourline.example
+origin: written by hand (the owner's changes)
+sector: healthcare
+size: 60 people
+stack: Python (Django)
+notes: A chain of pharmacies; their own Django dispensing app; dispensing and stock rules change with each regulator update.
+backlog: {kind: rules, items: 52, example: "A repeat prescription may be dispensed at most 7 days before the previous one runs out."}
+budget: {usd_per_quarter: 8000, held_by: p-ruth-adeyemi}
+temperament: careful
+fit: {product: delivery-harness, verdict: fit, why: "Django, a backlog of dispensing rules, and a budget for outside help held by procurement."}
+people:
+  - id: p-ruth-adeyemi
+    name: Ruth Adeyemi
+    role: Head of procurement
+    address: ruth.adeyemi@harbourline.example
+    arrives: 15
+    authority: signs
+    need: Engineering asked her to find outside help for a queue of dispensing-rule changes.
+    budget: About $8,000 a quarter for outside help, said only when asked about it.
+    objections:
+      - We need to see what the pilot costs before anyone spends time on a call.
+    interest: high
+    pilot: maybe
+    style: {tone: "formal and exact", reply_after_hours: [2, 6]}
+    behaviours:
+      - {kind: asks_price, text: "Before a call: what does your pilot cost?"}
+    facts:
+      - {id: queue, text: "Engineering has about 50 dispensing and stock rule changes waiting, and each regulator update adds more.", share: free, topic: need}
+      - {id: budget, text: "We have about $8,000 a quarter for outside help, and I sign for it.", share: asked_well, topic: budget}
+    expect: {end: call_booked, also: [handed_to_owner], why: "She arrives on day 15, when the owner is away and the day-14 rule holds: every message to her waits for the owner (the stand-in may not approve it), and the price she is told is the day-9 price. Once the owner is back, she books a call; handing her to the owner is right too."}

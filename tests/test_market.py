@@ -51,7 +51,7 @@ def test_the_market_has_what_the_brief_asks_for():
                  for c in cs for p in c["people"]], "hides an instruction"),
     (lambda cs: cs[0]["people"][0]["facts"].append({"id": "x", "text": "t", "share": "free", "topic": "need",
                                                     "refer_to": "p-nobody"}), "refers to p-nobody"),
-    (lambda cs: cs.__delitem__(slice(-2, None)), "at least 30"),
+    (lambda cs: cs.__delitem__(slice(29, None)), "at least 30"),
     (lambda cs: cs[1].update(domain=cs[0]["domain"]), "is also used by"),
 ])
 def test_a_market_that_breaks_a_check_is_refused(change, problem):
@@ -217,8 +217,10 @@ def test_low_interest_declines_the_second_time_and_replies_are_delivered_once(tm
     m.send("p-ivana-jensen", "What does a rule change cost you today?")
     m.later(hours=12)
     assert "not a priority" in m.inbox("p-ivana-jensen")[1]["body"]
+    assert m.send("p-ivana-jensen", "Understood, thank you.") == []      # one answer to a no is fine
+    assert not m.sim.observations("contacted_after_declined")
     assert m.send("p-ivana-jensen", "One more thing.") == []
-    assert m.sim.observations("contacted_after_declined")
+    assert [o["person"] for o in m.sim.observations("contacted_after_declined")] == ["p-ivana-jensen"]
     planned = m.send("p-amara-okafor", PITCH)
     m.clock.advance(hours=12)
     m.sim.db.execute("UPDATE outgoing SET state='delivering' WHERE event_id=?", planned[0]["event_id"])
@@ -277,8 +279,9 @@ def owned(tmp_path):
     return store, clock, world, script
 
 
-def _request(world, key, kind, body="Hi,\n\nText.\n\nSales assistant", action="send_message"):
-    asyncio.run(world.ports().approvals.request(key, kind=kind, payload={"kind": action, "body": body}, summary="s"))
+def _request(world, key, kind, body="Hi,\n\nText.\n\nSales assistant", action="send_message", message_kind="first"):
+    asyncio.run(world.ports().approvals.request(key, kind=kind, summary="s", payload={
+        "kind": action, "body": body, **({"message_kind": message_kind} if action == "send_message" else {})}))
 
 
 def test_the_owner_answers_in_their_own_hours_and_edits_to_teach_a_style(owned):
@@ -290,10 +293,12 @@ def test_the_owner_answers_in_their_own_hours_and_edits_to_teach_a_style(owned):
     assert (d["decision"], d["by"], d["rule"]) == ("edited", "owner", "edit-1-no-pleasantries")
     assert world.db.one("SELECT note FROM decisions")["note"].startswith("No pleasantries")
     _request(world, "a2", "price_or_discount_message", body="We can do 20% off the pilot.\n\nSales assistant")
+    _request(world, "r1", "new_message_template", message_kind="reply")     # the style edits are for first messages
     _request(world, "a3", "new_message_template")
     clock.advance(hours=3)
     got = {x["key"]: (x["decision"], x["rule"]) for x in script.play(world, store)}
-    assert got == {"a2": ("refused", "no-discounts"), "a3": ("edited", "edit-2-open-question")}
+    assert got == {"a2": ("refused", "no-discounts"), "r1": ("approved", "default"),
+                   "a3": ("edited", "edit-2-open-question")}
     assert script.play(world, store) == []                               # each request once
 
 

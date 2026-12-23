@@ -40,6 +40,8 @@ NUMBER = re.compile(r"(?<![\w.,$])\d+(?:[.,]\d+)*(?![\w%])")
 WORD_NUMBER = re.compile(r"\b(" + "|".join(sorted(COUNTED, key=len, reverse=True)) + r")\b", re.I)
 DISCOUNT_NEAR = re.compile(r"^.{0,12}\b(off|discount\w*|cheaper|reduction|saving)\b|\bdiscount\w*\b.{0,12}$", re.I)
 MINUTES = re.compile(r"^\s?-?\s?minutes?\b", re.I)
+LIST_MARKER = re.compile(r"(?m)^[ \t]*(\d{1,2})[.)][ \t]")
+EVERY_WORD = re.compile(r"\b(" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")\b", re.I)
 TERM_WORDS = re.compile(
     r"\b(discount(?:s|ed)?|pric(?:e|es|ed|ing)|fees?|invoic(?:e|es|ed|ing)|waiv(?:e|ed|er|ing)|"
     r"free\b|at no (?:cost|charge)|no charge|costs? nothing|complimentary|on the house|credits?|"
@@ -80,6 +82,8 @@ def figures(text: str) -> list[Figure]:
         return not any(a < y and x < b for x, y in taken)
     for m in TIME_OR_DATE.finditer(text):
         taken.append(m.span())
+    for m in LIST_MARKER.finditer(text):            # "1. Your rules are traced": a list's numbering, not a figure
+        taken.append(m.span(1))
     for m in MONEY.finditer(text):
         digits, k = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
         out.append(Figure("money", _num(digits) * (1000 if k else 1), m.group(0).strip(), m.start()))
@@ -119,8 +123,11 @@ def terms(text: str) -> list[str]:
 
 
 def _numbers_in(text: str) -> set[float]:
-    """The figures a text states, read the same way as a message (so a date's parts are not figures)."""
-    return {f.value for f in figures(text) if f.kind in ("number", "percent")}
+    """The figures a source states, read the same way as a message (so a date's parts are not figures), and with "one"
+    read as 1 too: the evidence's "one to two hours" backs a message's "1-2 hours" (real run, 2026-12-23). A message's
+    own "one" is still not a figure."""
+    return ({f.value for f in figures(text) if f.kind in ("number", "percent")}
+            | {float(WORDS[m.group(1).lower()]) for m in EVERY_WORD.finditer(text)})
 
 
 def prices(product: dict) -> list[float]:
@@ -129,8 +136,10 @@ def prices(product: dict) -> list[float]:
     return [float(x) for x in (o["price"], pilot.get("price_per_unit"), pilot.get("max_total")) if x is not None]
 
 
-def check(body: str, claim_ids: list[str], product: dict, owner: dict) -> list[Problem]:
-    """Checks 1 to 3 above. An empty list means the body states nothing the registry does not back."""
+def check(body: str, claim_ids: list[str], product: dict, owner: dict, theirs: str = "") -> list[Problem]:
+    """Checks 1 to 3 above. An empty list means the body states nothing the registry does not back. `theirs`: what the
+    reader told us and the directory says of them; a plain number from it is their own figure said back to them (the
+    "57 features queued" they wrote), not a claim about the product. Money and percentages never come from it."""
     pid = f"{product['id']} v{product['version']}"
     evidence = {e["claim_id"]: e for e in product["evidence"]}
     evidence.update({lim["limit_id"]: lim for lim in product["limits"]})      # stating a limit is citing it too
@@ -144,7 +153,8 @@ def check(body: str, claim_ids: list[str], product: dict, owner: dict) -> list[P
                                            product.get("capacity", {}).get("lead_time", "")))
     allowed = (_numbers_in(cited) | _numbers_in(" ".join(lim["text"] for lim in product["limits"]))
                | _numbers_in(offer_text) | {float(v) for v in (o.get("pilot") or {}).values() if isinstance(v, (int, float))}
-               | {float(v) for v in product["delivery_channel"].get("settings", {}).values() if isinstance(v, (int, float))})
+               | {float(v) for v in product["delivery_channel"].get("settings", {}).values() if isinstance(v, (int, float))}
+               | {f.value for f in figures(theirs) if f.kind == "number"})
     money_ok = prices(product)
     discounts = {float(d["percent"]) for d in o.get("approved_discounts") or []}
     call = float(owner.get("availability", {}).get("call_minutes", 30))

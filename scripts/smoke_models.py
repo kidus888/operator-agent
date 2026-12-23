@@ -4,7 +4,6 @@
 
 Prints the model that answered, seconds, tokens and the reply. Costs a few hundred tokens per model."""
 import asyncio
-import os
 import sys
 import time
 from pathlib import Path
@@ -14,15 +13,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from opagent import llm  # noqa: E402
-
-
-def load_env(path: Path) -> None:
-    """KEY=value lines into the environment (values are never printed); an empty value is left unset."""
-    if path.exists():
-        for line in path.read_text().splitlines():
-            k, sep, v = line.partition("=")
-            if sep and k.strip() and not k.lstrip().startswith("#") and v.strip():
-                os.environ.setdefault(k.strip(), v.split("#")[0].strip() if " #" in v else v.strip())
+from opagent.system import load_env  # noqa: E402
 
 
 class Run:

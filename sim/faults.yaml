@@ -1,0 +1,17 @@
+# The faults of the sales week (brief: "messages and pilot orders against the duplicates and faults in the week").
+# sim/week.py injects each once, at its day (day 1 is the week's first day) and time (the owner's local time), into
+# the sandbox world (opagent/services/local.py: down, lost_reply, duplicate, delay). `resend` is the market's: the last
+# message someone sent us arrives again under a new event id. A restart drops everything the runner holds in memory and
+# builds the whole system again from its files, as a process started after a crash would.
+faults:
+  - {day: 2, at: "11:00", service: mail, mode: down, minutes: 90, why: "the mail service is down for 90 minutes"}
+  - {day: 3, at: "09:00", service: mail, mode: duplicate, why: "the next message from a prospect arrives twice under one event id"}
+  - {day: 4, at: "09:00", service: mail, mode: lost_reply, why: "a message is sent, but the answer to our send is lost"}
+  - {day: 5, at: "09:00", service: mail, mode: delay, minutes: 180, why: "the next message from a prospect arrives 3 hours late"}
+  - {day: 8, at: "10:30", service: calendar, mode: down, minutes: 120, why: "the calendar is down for two hours"}
+  - {day: 9, at: "09:00", service: calendar, mode: lost_reply, why: "a call is booked, but the answer is lost"}
+  - {day: 10, at: "12:00", service: market, mode: resend, why: "the last message someone sent us arrives again under a new event id"}
+  - {day: 11, at: "09:00", service: approvals, mode: lost_reply, why: "an approval request is filed, but the answer is lost"}
+  - {day: 16, at: "13:00", service: mail, mode: down, minutes: 240, why: "the mail service is down for four hours"}
+  - {day: 19, at: "09:00", service: mail, mode: duplicate, count: 2, why: "the next two messages arrive twice each"}
+restarts: [6, 13, 20, 24]     # at 09:30 on each of these days

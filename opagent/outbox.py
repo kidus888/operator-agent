@@ -137,6 +137,12 @@ class Outbox:
             except NotAllowed as e:
                 self.set(row["key"], state="failed", error=str(e)[:500], next_at=None)
                 ended.append({**row, "state": "failed", "error": str(e)})
+                if row["kind"] in ("send_message", "book_call", "order_pilot"):     # never silent: the owner is told
+                    self.add(f"failed:{row['key']}", "notify_owner", {
+                        "subject": f"Could not be done: {row['kind']} for {row['subject']}",
+                        "text": f"{row['kind']} for {row['subject']} failed and will not be tried again: {str(e)[:300]}. "
+                                "Anything sent to them about it may need correcting."},
+                        agent="outbox", subject=row["subject"], tier="act_notify")
                 continue
             probe("sent", row)
             ended.append(await self._finish(row, result, models=models, run=run))

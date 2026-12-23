@@ -290,6 +290,8 @@ class _Calendar:
         if prior:
             return prior
         s = parse(start)
+        if s <= w.clock.now():
+            raise NotAllowed(f"{start} has passed")
         if not self._fits(s, minutes):
             raise NotAllowed(f"{start} for {minutes} minutes is outside the owner's hours")
         if self._taken(s, minutes):

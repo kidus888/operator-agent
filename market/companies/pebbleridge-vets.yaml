@@ -68,4 +68,7 @@ people:
     topic: process
   expect:
     end: call_booked
-    why: Python services, a backlog of changes stated as rules, and a budget for outside help.
+    also:
+    - declined
+    why: Python services, a backlog of changes stated as rules, and a budget for outside help. After the call they say no
+      to a pilot, which ends it too.

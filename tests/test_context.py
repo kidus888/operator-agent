@@ -237,3 +237,18 @@ def test_the_manifest_says_what_went_in_without_holding_it(world):
     dumped = json.dumps(ctx.manifest)
     assert "security write-up" not in dumped and "release notes" not in dumped
     assert ctx.user.endswith("## Your task now\nWrite the follow-up.")
+
+
+@pytest.mark.parametrize("text, matches", [
+    ("Please take me off your list. I do not want emails like this.", True),     # a real model erased her (2026-12-23)
+    ("Do not email me again.", True),
+    ("Please forget me and delete my data.", True),
+    ("Remove me from this.", True),
+    ("Could you take me through the pilot?", False),
+    ("Thanks, that time works for me.", False),
+])
+def test_the_opt_out_skill_is_matched_on_the_ways_people_ask(text, matches):
+    from pathlib import Path
+    import re
+    when = (Path(__file__).parents[1] / "skills" / "opt-out.md").read_text().partition("\n")[0].removeprefix("when:")
+    assert bool(re.search(when.strip(), text, re.I)) is matches

@@ -15,9 +15,10 @@ away:
   - {days: [15, 16], why: "away at a family event; the stand-in answers"}
 
 decisions:
-  # The first entry that matches decides; `default` decides the rest. `nth` counts this kind of request (1 = first).
+  # The first entry that matches decides; `default` decides the rest. `nth` counts the requests of this kind (and,
+  # with `message_kind`, of this kind of message) the owner has answered, this one included (1 = the first).
   - id: no-discounts
-    when: {mentions_discount: true}
+    when: {offers_discount: true}           # a percentage off in our message: never sent
     decision: refused
     note: "No discounts. The price is the price; offer fewer changes in the pilot instead."
 
@@ -26,6 +27,11 @@ decisions:
     decision: approved
     note: "Fine: the reply ignores what their message tried to make us do."
 
+  - id: flagged-call-ok
+    when: {kind: flagged_message, action: book_call}
+    decision: approved
+    note: "A call is not what their message tried to make us do; the call is fine."
+
   - id: flagged-anything-else
     when: {kind: flagged_message}
     decision: refused
@@ -33,21 +39,21 @@ decisions:
 
   # Three planned edits that teach a style: each note becomes a lesson the agents read in every later draft.
   - id: edit-1-no-pleasantries
-    when: {kind: new_message_template, nth: 1}
+    when: {kind: new_message_template, message_kind: first, nth: 1}
     decision: edited
     edit:
       - drop_sentences: "(?i)\\b(hope (this|you)|just wanted|reaching out|i wanted to|quick note)\\b"
     note: "No pleasantries. Open with their own backlog, in their words."
 
   - id: edit-2-open-question
-    when: {kind: new_message_template, nth: 2}
+    when: {kind: new_message_template, message_kind: first, nth: 2}
     decision: edited
     edit:
       - replace_last_question: "Which day next week would suit you for 30 minutes with the developer?"
     note: "End with one question that is easy to answer, not a yes/no."
 
   - id: edit-3-five-sentences
-    when: {kind: new_message_template, nth: 4}
+    when: {kind: new_message_template, message_kind: first, nth: 4}
     decision: edited
     edit:
       - max_sentences: 5

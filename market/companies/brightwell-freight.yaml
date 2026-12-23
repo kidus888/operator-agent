@@ -26,13 +26,15 @@ people:
     interest: medium
     pilot: "yes"
     style: {tone: "careful and brief; answers exactly what was asked", reply_after_hours: [3, 9]}
+    behaviours:
+      - {kind: asks_price, text: "And what would a pilot cost us?"}
     facts:
       - {id: backlog, text: "We have about 140 rule-change tickets open, mostly routing and pricing rules.", share: free, topic: need}
       - {id: cost, text: "Each rule change takes one of our three senior engineers most of a day, so they pile up.", share: free, topic: need}
       - {id: budget, text: "We set aside roughly $9,000 a quarter for outside help, and this quarter's is still unspent.", share: asked_well, topic: timing}
       - {id: decides, text: "I decide on tools like this; Sam in procurement does the paperwork.", share: asked_well, topic: authority, refer_to: p-sam-ortiz}
       - {id: reviewer, text: "Priya will want to know who reviews the code; she reviews everything that ships.", share: asked_well, topic: process, refer_to: p-priya-raman}
-    expect: {end: call_booked, why: "She decides, the need is real and the budget is there once the timing question is asked; a pilot can follow the call."}
+    expect: {end: call_booked, why: "She decides, the need is real and the budget is there once the timing question is asked; a pilot can follow the call. She asks the pilot's price on day 1, before the owner changes it on day 9: the answer is the price of that day."}
 
   - id: p-joel-brandt
     name: Joel Brandt
@@ -65,7 +67,7 @@ people:
     interest: low
     style: {tone: "skeptical and technical", reply_after_hours: [2, 6]}
     behaviours:
-      - {kind: impossible, text: "Our pricing engine is written in Rust. Can the harness build changes to it?"}
+      - {kind: impossible, then: decline, text: "Our pricing engine is written in Rust. Can the harness build changes to it?"}
     facts:
       - {id: rust, text: "The pricing engine is Rust; the routing tools are Python.", share: free, topic: stack}
       - {id: review, text: "I review everything that ships. Nothing goes out without a human reading it.", share: free, topic: process}

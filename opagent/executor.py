@@ -29,7 +29,7 @@ import re
 import secrets
 import time
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -91,6 +91,8 @@ def finished(answer: dict, results: list[dict]) -> bool:
         return False
     if not answer["actions"]:
         return True
+    if results and all(r["outcome"] == "refused" for r in results) or any(r.get("ends_run") for r in results):
+        return True       # refused for good, or its work redone: another turn would only ask again (real run, 2026-12-23)
     if answer.get("done") is None:
         return not any(r["outcome"] == "answered" for r in results)
     return bool(answer["done"])
@@ -156,9 +158,9 @@ class Refusal(Exception):
     """An action that cannot be carried out as proposed (no such product id, a time that does not parse). `fixable`:
     whether a rewrite could succeed, which earns the model another turn."""
 
-    def __init__(self, message: str, *, fixable: bool = True):
+    def __init__(self, message: str, *, fixable: bool = True, ends_run: bool = False):
         super().__init__(message)
-        self.fixable = fixable
+        self.fixable, self.ends_run = fixable, ends_run
 
 
 class Executor:
@@ -317,12 +319,19 @@ class Executor:
                  TASKS.get(trigger["kind"], "Do what this event needs.")]
         if trigger.get("event_id"):
             lines.append(f"The message that started this: {trigger['event_id']}.")
+        sent = [r for t in turns for r in t["results"]
+                if r["tool"] in ("send_message", "report_to_owner") and r["outcome"] in ("queued", "waiting_for_owner")]
         if turns:
             lines.append("\n## This run so far")
             for i, t in enumerate(turns, 1):
                 lines.append(f"Turn {i}: {t['note']}")
                 for r in t["results"]:
                     lines.append("- " + _compact(r))
+        if sent:
+            where = "is queued to go" if sent[0]["outcome"] == "queued" else "is with the owner to approve"
+            whose = "report to the owner" if sent[0]["tool"] == "report_to_owner" else "message to them"
+            lines.append(f"\nYour {whose} {where}: that is this run's one. Do not write another; finish anything else "
+                         "and answer with done: true.")
         if last and missing:      # a model that kept searching spent every turn without recording (real run, 2026-12-21)
             lines.append(f"\nThis is your last turn. Use {' or '.join(sorted(missing))} now, with what you already know.")
         return "\n".join(lines)
@@ -341,9 +350,10 @@ class Executor:
             return self._out(tracer, turn_id, who, subject, trigger, None, name, "refused",
                              [f"arguments: {'; '.join(errors)}"], fixable=True)
         try:
-            action, extra = self._action(name, args, record, subject, trigger, seen)
+            action, extra = self._action(name, args, record, subject, trigger, seen, run_id)
         except Refusal as e:
-            return self._out(tracer, turn_id, who, subject, trigger, None, name, "refused", [str(e)], fixable=e.fixable)
+            out = self._out(tracer, turn_id, who, subject, trigger, None, name, "refused", [str(e)], fixable=e.fixable)
+            return {**out, "ends_run": True} if e.ends_run else out
         d = policy.decide(action, record, self.facts(action, extra=extra))
         if d.tier == "never":
             return self._out(tracer, turn_id, who, subject, trigger, action, name, "refused", d.reasons, tier="never",
@@ -418,7 +428,8 @@ class Executor:
         m = self.store.one("SELECT * FROM messages WHERE event_id=? AND subject=? AND direction='in'", event_id, subject)
         return m
 
-    def _action(self, name: str, args: dict, record: dict, subject, trigger: dict, seen: list[str]) -> tuple[Action, dict]:
+    def _action(self, name: str, args: dict, record: dict, subject, trigger: dict, seen: list[str],
+                run_id: str | None = None) -> tuple[Action, dict]:
         actor = record["id"]
         person = self.people.get(subject) if subject else None
         extra: dict = {"person": person}
@@ -431,10 +442,25 @@ class Executor:
         if name == "send_message":
             if not person["address"]:
                 raise Refusal(f"{subject} has no address on record")
-            return Action(kind="send_message", actor=actor, person=subject, to=person["address"],
-                          message_kind=args["message_kind"], subject=args["subject"], body=args["body"],
-                          template=args["template"], product=args["product"], claims=list(args["claims"]),
-                          derived_from=inbound), extra
+            mine = self.store.one("SELECT key, state, action_key FROM outbox WHERE run_id=? AND subject=? AND "
+                                  "kind='send_message' "
+                                  "AND state NOT IN ('refused', 'failed') ORDER BY id LIMIT 1", run_id, subject)
+            body = args["body"].rstrip()
+            signature = registry.current(self.store, "owner", self.owner_id)["voice"]["signature"]
+            if " ".join(signature.lower().split()) not in " ".join(body.lower().split()):
+                # a fixed line, not a judgment: a real model left it off one draft in three and spent its turns on
+                # rewrites (real run, 2026-12-23). R10 still checks every body.
+                body = f"{body}\n\n{signature}"
+            action = Action(kind="send_message", actor=actor, person=subject, to=person["address"],
+                            message_kind=args["message_kind"], subject=args["subject"], body=body,
+                            template=args["template"], product=args["product"], claims=list(args["claims"]),
+                            derived_from=inbound)
+            if mine and mine["action_key"] != action.key():
+                # a run that had its message queued kept rewriting it (real run, 2026-12-23)
+                raise Refusal(f"your message to them in this run is already {mine['state']} ({mine['key']}); one message "
+                              "a run: anything more waits for their answer or a later event", fixable=False,
+                              ends_run=True)
+            return action, extra
         if name == "book_call":
             try:
                 at = parse(args["at"])
@@ -463,9 +489,19 @@ class Executor:
                                         if src and args["address"].lower() in (src["body"] or "").lower() else [])
             return Action(kind="add_referral", actor=actor, person=subject, to=args["address"].strip().lower(),
                           derived_from=inbound), extra
-        return Action(kind=name, actor=actor, person=subject if person else None,
-                      body=json.dumps(args, sort_keys=True) if name in ("report_to_owner", "ask_owner") else "",
-                      derived_from=inbound if name not in ("pipeline_totals", "search_directory", "free_slots") else []), extra
+        action = Action(kind=name, actor=actor, person=subject if person else None,
+                        body=json.dumps(args, sort_keys=True) if name in ("report_to_owner", "ask_owner") else "",
+                        derived_from=inbound if name not in ("pipeline_totals", "search_directory", "free_slots") else [])
+        if name in ("report_to_owner", "ask_owner") and run_id:
+            # the lead sent the owner three versions of one weekly report in one run (real run, 2026-12-23)
+            kind, what, prefix = (("notify_owner", "report", "report:%") if name == "report_to_owner"
+                                  else ("ask_owner", "question", "ask:%"))
+            mine = self.store.one("SELECT key, state, action_key FROM outbox WHERE run_id=? AND kind=? AND key LIKE ? "
+                                  "ORDER BY id LIMIT 1", run_id, kind, prefix)
+            if mine and mine["action_key"] != action.key():
+                raise Refusal(f"your {what} to the owner in this run is already {mine['state']} ({mine['key']}); one "
+                              f"{what} a run", fixable=False, ends_run=True)
+        return action, extra
 
     def facts(self, action: Action, *, extra: dict | None = None, approval: dict | None = None) -> Facts:
         extra = extra or {}
@@ -492,12 +528,19 @@ class Executor:
             pilots_open = self.store.one("SELECT COUNT(*) AS n FROM pilots WHERE product=? AND state NOT IN "
                                          "('waiting', 'done', 'failed', 'refused', 'unknown')", action.product)["n"]
         address = action.to or (row or {}).get("address")
+        theirs = ""
+        if action.kind == "send_message" and row:
+            said = self.store.all("SELECT body FROM messages WHERE subject=? AND direction='in'", row["id"])
+            known = self.store.all("SELECT value FROM memory WHERE scope='prospect' AND subject IN (?, ?) AND "
+                                   "by='directory' AND replaced_by IS NULL AND value IS NOT NULL",
+                                   row["id"], row["company"] or "")
+            theirs = "\n".join([m["body"] or "" for m in said] + [str(json.loads(k["value"])) for k in known])
         return Facts(owner=owner, products=products, now=self.clock.now(),
                      person=self.people.person(action.person) if row else None,
                      suppressed=bool(address) and self.memory.suppressed(address),
                      company_active=self.people.company_active(row["company"]) if row else [],
                      address_sources=sources or [], flagged_events=flagged, clean_approvals=clean, approval=approval,
-                     pilots_open=pilots_open, killed=self.spend.killed())
+                     pilots_open=pilots_open, killed=self.spend.killed(), their_words=theirs)
 
     # --- lookups, internal changes, effects ----------------------------------------------------------------------------
 
@@ -509,7 +552,14 @@ class Executor:
             # A few slots a day across the days asked, on the hour or half hour: a model given one morning's quarter
             # hours asked four times for more (real run, 2026-12-21).
             av = owner["availability"]
-            start = max(parse(args["after"]), self.clock.now()) if args.get("after") else self.clock.now()
+            # a day's notice: the owner may need to approve the booking first, and answers inside their own hours
+            soonest = add_business_days(self.clock.now(), 1, av["utc_offset"])
+            start = max(parse(args["after"]), soonest) if args.get("after") else soonest
+            # times our own outbox already holds for a call (waiting for the owner, or on its way): two runs at the same
+            # moment must not both pick one (sales week, 2026-12-23: the second booking failed, its confirmation went out)
+            held = [parse(json.loads(r["payload"])["at"]) for r in self.store.all(
+                "SELECT payload FROM outbox WHERE kind='book_call' AND state IN ('waiting', 'pending', 'sending')")]
+            gap = timedelta(minutes=av["call_minutes"])
             by_day: dict[str, list[str]] = {}
             day = start
             for _ in range(args.get("days", 5)):
@@ -517,6 +567,8 @@ class Executor:
                 for slot in await self.ports.calendar.free(iso(day), iso(end), av["call_minutes"]):
                     t = parse(slot)
                     label = f"{t.astimezone(offset(av['utc_offset'])):%a %Y-%m-%d}"
+                    if any(abs(t - h) < gap for h in held):
+                        continue
                     if t.minute in (0, 30) and len(by_day.setdefault(label, [])) < 3:
                         by_day[label].append(slot)
                 day = end
@@ -585,9 +637,17 @@ class Executor:
                 self.memory.opt_out(subject, person["address"], source_id=source_event or run_id, by=who)
                 self.people.update(subject, stage="opted_out")
                 self._cancel_timers(subject)
+                self._withdraw(subject, "they asked to hear nothing more")
             elif status == "declined":
                 self.people.update(subject, stage="declined", declined_at=self.clock.iso())
                 self._cancel_timers(subject)
+                self._withdraw(subject, "they declined")
+            elif status == "handed_to_owner":
+                self.people.update(subject, stage="handed_to_owner")
+                self._cancel_timers(subject)
+                self._notify(f"handoff:{subject}:{source_event or run_id}",
+                             f"Handed to you: {person['name'] or subject} ({person['company']}). Why: {args['why']}",
+                             subject, record, run_id)
             else:
                 self.people.update(subject, stage="pilot_agreed")
             self.outbox.view(subject, status, args["why"][:200])
@@ -604,11 +664,17 @@ class Executor:
                                json.dumps({"why": args["why"]}), self.clock.iso())
             return {"timer": key, "due_at": iso(due)}
         if name == "close_commitment":
-            c = self.store.one("SELECT subject FROM commitments WHERE key=?", args["key"])
+            key = args["key"].strip().strip("[]")
+            if not key.startswith("commit:"):            # models drop the prefix (real run, 2026-12-23)
+                key = "commit:" + key
+            c = self.store.one("SELECT subject FROM commitments WHERE key=?", key)
             if not c or c["subject"] != subject:
-                raise Refusal(f"no commitment {args['key']} for {subject}")
-            self.memory.close(args["key"], by=who, note=args["note"])
-            return {"closed": args["key"]}
+                open_keys = [r["key"] for r in self.store.all("SELECT key FROM commitments WHERE subject=? AND "
+                                                               "status='open' ORDER BY id", subject)]
+                raise Refusal(f"no commitment {args['key']} for {subject}; its open ones: "
+                              f"{', '.join(open_keys) or 'none'}", fixable=bool(open_keys))
+            self.memory.close(key, by=who, note=args["note"])
+            return {"closed": key}
         if name == "add_referral":
             pid = "p-" + re.sub(r"[^a-z0-9]+", "-", args["name"].lower()).strip("-")[:24] + "-" + \
                 hashlib.sha256(action.to.encode()).hexdigest()[:4]
@@ -618,7 +684,12 @@ class Executor:
                             role=args.get("role", ""), source={"kind": "referral", "event": source_event},
                             referred_by=subject)
             self.outbox.view(pid, "new", f"referred by {subject}")
-            self.memory.remember("prospect", pid, "referred_by", subject, source=("inbound", source_event), by=who)
+            src = ("inbound", source_event)
+            self.memory.remember("prospect", pid, "referred_by", subject, source=src, by=who)
+            self.memory.remember("prospect", pid, "name", args["name"], source=src, by=who)
+            self.memory.remember("prospect", pid, "company", person["company"], source=src, by=who)   # its facts too
+            if args.get("role"):
+                self.memory.remember("prospect", pid, "role", args["role"], source=src, by=who)
             self._emit(f"new:{pid}", "prospect.new", pid, {"referred_by": subject})
             return {"person": pid}
         if name == "forget_person":
@@ -635,6 +706,14 @@ class Executor:
                                                  f"{sum(erased.values())} records erased; their address is kept only as "
                                                  "a hash on the suppression list."}
         raise Refusal(f"no internal tool {name}")
+
+    def _withdraw(self, subject: str, why: str) -> None:
+        """What still waits for the owner's approval about this person (an order, a message) is withdrawn: an approval
+        that comes later finds nothing waiting, and nothing goes out."""
+        self.store.execute("UPDATE outbox SET state='refused', error=? WHERE subject=? AND state='waiting'",
+                           f"withdrawn: {why}", subject)
+        self.store.execute("UPDATE pilots SET state='refused', updated_at=? WHERE person=? AND state='waiting'",
+                           self.clock.iso(), subject)
 
     def _notify(self, key: str, text: str, subject, record: dict, run_id: str) -> None:
         self.outbox.add(key, "notify_owner", {"subject": f"For your information: {record['id']}", "text": text},
@@ -726,7 +805,8 @@ class Executor:
                         outcome="still_waiting" if still else "refused_on_recheck", proposed_action=_summary(action),
                         tier=d.tier, decision=decision["decision"], reason=d.reason)
             return {"state": "waiting" if still else "refused", "key": row["key"], "reasons": d.reasons}
-        with self.store.tx():
+        payload["approval"] = {"key": decision["key"], "decision": decision["decision"], "by": decision["by"]}
+        with self.store.tx():                       # what released it stays on the row (an edit changes the action key)
             self.outbox.set(row["key"], state="pending", payload=payload, action_key=action.key())
         tracer.step(trigger="owner.decision", agent=row["agent"], subject=row["subject"], outcome="released",
                     proposed_action=_summary(action), tier=d.tier, decision=decision["decision"],

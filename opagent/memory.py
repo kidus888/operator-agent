@@ -311,7 +311,8 @@ class Memory:
                                self.address_hash(address), now, why, total)
             self.store.kv_set(f"memory.forgotten:{subject}", {"at": now, "by": by, "why": why})
             self.store.mirror("memory", {"event": "forgotten", "subject": subject, "by": by, "at": now, "erased": erased})
-        self.store.execute("PRAGMA wal_checkpoint(TRUNCATE)")    # old page images in the write-ahead log go too
+        # old page images in the write-ahead log go too, once the erasure is committed (not inside a transaction)
+        self.store.after_commit(lambda: self.store.execute("PRAGMA wal_checkpoint(TRUNCATE)"))
         return erased
 
     # --- export ----------------------------------------------------------------------------------------------------

@@ -258,9 +258,13 @@ def test_a_pilot_for_a_product_without_one_is_refused():
 
 
 def test_calls_are_booked_inside_the_owner_windows_only():
-    ok = decide(Action(kind="book_call", actor="conversation", person="p-dana", at=C.parse("2026-12-28T07:00:00Z"),
+    ok = decide(Action(kind="book_call", actor="conversation", person="p-dana", at=C.parse("2026-12-29T07:00:00Z"),
                        minutes=30), CONVERSATION, facts())
     assert (ok.tier, ok.may_run()) == ("act_notify", True) and "R9" in ok.rules
+    gone = decide(Action(kind="book_call", actor="conversation", person="p-dana", at=C.parse("2026-12-28T07:00:00Z"),
+                         minutes=30), CONVERSATION, facts())                     # inside the hours, but an hour ago
+    refused(gone, "R9", fixable=True)
+    assert "has passed" in gone.reason
     late = decide(Action(kind="book_call", actor="conversation", person="p-dana", at=C.parse("2026-12-28T13:30:00Z"),
                          minutes=30), CONVERSATION, facts())
     refused(late, "R9", fixable=True)

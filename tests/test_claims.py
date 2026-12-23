@@ -108,3 +108,22 @@ def test_when_the_model_check_cannot_run_the_message_goes_to_the_owner(monkeypat
     models, _ = _fake_model(monkeypatch, llm.Refused("model http 401: bad key"))
     found = asyncio.run(claims.model_check(models, Run(), "Rules are traced.", ["C-rules-traced"], HARNESS))
     assert found and "could not be checked" in found[0]
+
+
+def test_their_own_figures_may_be_said_back_but_never_a_price_or_a_percentage():
+    # Found on a real model (2026-12-23): "your 57 portal features" was refused, though they had written the 57.
+    theirs = "We have about 57 portal features queued. A 30% saving would help. We pay contractors $80 an hour."
+    assert claims.check("You have 57 features queued.", ["C-rules-traced"], HARNESS, OWNER, theirs=theirs) == []
+    assert [p.text for p in claims.check("You have 57 features queued.", ["C-rules-traced"], HARNESS, OWNER)] == \
+        ["57 is not in the cited claims or the offer"]
+    found = " ".join(p.text for p in claims.check("For 57 features we save you 30% at $80 each.", ["C-rules-traced"],
+                                                   HARNESS, OWNER, theirs=theirs))
+    assert "30%" in found and "$80" in found and "57" not in found
+
+
+@pytest.mark.parametrize("body", [
+    "A new build takes 1-2 hours.",                       # the evidence says "one to two hours" (real run, 2026-12-23)
+    "Two things:\n1. Your rules are traced.\n2) The checks are hidden from the builder.",      # a list's numbering
+])
+def test_figures_the_evidence_states_in_words_and_list_numbers_pass(body):
+    assert claims.check(body, ["C-rules-traced"], HARNESS, OWNER) == []

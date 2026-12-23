@@ -126,6 +126,15 @@ def test_a_forgotten_value_is_nowhere_on_disk(mem, tmp_path):
     assert {p.name for p in files} >= {"prospect.jsonl", "work.jsonl", "business.jsonl", "commitments.jsonl"}
 
 
+def test_forgetting_inside_a_transaction_clears_the_log_once_it_commits(mem, tmp_path):
+    """The executor forgets inside its own transaction: SQLite refuses a WAL checkpoint there, so it runs on commit."""
+    _dana(mem)
+    with mem.store.tx():
+        mem.forget("p-dana", address="dana@quillfern.example", by="conversation@1", why="asked in m-7")
+    on_disk = b"".join(p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+    assert b"refund-approval" not in on_disk and b"dana@quillfern" not in on_disk
+
+
 def test_opting_out_sets_the_status_and_suppresses_the_address(mem):
     mem.opt_out("p-dana", "dana@quillfern.example", source_id="m-5", by="conversation@1")
     assert mem.get("prospect", "p-dana", "contact_status") == "opted_out"

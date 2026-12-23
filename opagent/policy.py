@@ -74,7 +74,7 @@ class Person:
     id: str
     company: str
     address: str
-    status: str = "new"                        # new | contacted | replied | declined | opted_out
+    status: str = "new"                        # new | contacted | replied | declined | opted_out | handed_to_owner
     fit_score: float | None = None
     fit_reasons: list[str] = field(default_factory=list)
     first_messages: int = 0
@@ -100,6 +100,7 @@ class Facts:
     clean_approvals: int = 0                   # the owner's approvals in a row without an edit, for this template
     approval: dict | None = None               # the approval record for this action's key: {key, by, decision}
     pilots_open: int = 0                       # this product's pilots in flight
+    their_words: str = ""                      # what the person wrote to us and the directory says of them (R6)
     killed: str | None = None
 
 
@@ -226,7 +227,8 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         if owner["voice"]["signature"].lower() not in action.body.lower():
             problems.append((r10, f"the body must carry the signature \"{owner['voice']['signature']}\"", True))
         if product:
-            problems += [(x.rule, x.text, True) for x in C.check(action.body, action.claims, product, owner)]
+            problems += [(x.rule, x.text, True) for x in C.check(action.body, action.claims, product, owner,
+                                                                 theirs=f.their_words)]
         elif action.claims or C.figures(action.body):
             problems.append((r6, "a message with claims or figures must name its product", True))
         found = C.terms(action.body)
@@ -257,7 +259,9 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         end_ok = action.at and in_windows(action.at, av["windows"], av["utc_offset"])
         if action.at and end_ok:
             end_ok = in_windows(action.at + timedelta(minutes=minutes - 1), av["windows"], av["utc_offset"])
-        if not action.at or not end_ok:
+        if action.at and action.at <= now:          # an approval can take longer than the slot was free
+            problems.append((r9, f"{iso(action.at)} has passed (it is {iso(now)}); look up free_slots again", True))
+        elif not action.at or not end_ok:
             nxt = next_window_start(action.at or now, av["windows"], av["utc_offset"], minutes)
             problems.append((r9, f"outside the owner's hours; the next {minutes}-minute slot is "
                                  f"{iso(nxt) if nxt else 'none in 14 days'}", True))
@@ -292,6 +296,10 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         r14, _ = rule(owner, "frame_as", "R14")
         raise_to("approve", r14, f"built from a message flagged as a possible injection ({', '.join(flagged)})")
         needs = needs or "flagged_message"
+
+    if action.kind in CONTACT and p and p.status == "handed_to_owner":
+        raise_to("approve", "handoff", "this person was handed to the owner: anything sent to them waits for the owner")
+        needs = needs or "handed_to_owner"
 
     rid, prm = rule(owner, "approve_when_role", "")
     roles = [r.lower() for r in prm.get("approve_when_role") or []]

@@ -5,7 +5,7 @@ tools change it, so "last contact" cannot live in two places (failure scenario S
 Pipeline port) is a copy the outbox keeps up to date.
 
 Stages: new -> qualified | unfit -> contacted -> replied -> call_booked -> pilot_agreed -> pilot_ordered, and at any
-point declined, opted_out or forgotten.
+point declined, opted_out or forgotten; or handed_to_owner (the owner takes them over, with the reason told).
 """
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ import json
 from .clock import parse
 from .policy import Person
 
-ACTIVE = ("contacted", "replied", "call_booked", "pilot_agreed", "pilot_ordered")      # in active outreach (R4)
+ACTIVE = ("contacted", "replied", "call_booked", "pilot_agreed", "pilot_ordered", "handed_to_owner")  # outreach (R4)
 FINAL = ("declined", "opted_out", "forgotten", "unfit")
 POLICY_STATUS = {"declined": "declined", "opted_out": "opted_out", "forgotten": "opted_out", "contacted": "contacted",
-                 "replied": "replied", "call_booked": "replied", "pilot_agreed": "replied", "pilot_ordered": "replied"}
+                 "replied": "replied", "call_booked": "replied", "pilot_agreed": "replied", "pilot_ordered": "replied",
+                 "handed_to_owner": "handed_to_owner"}
 
 
 class People:

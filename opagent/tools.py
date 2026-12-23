@@ -51,8 +51,11 @@ SPECS = [
              obj({"product": S, "score": {"type": "number", "minimum": 0, "maximum": 1},
                   "reasons": {"type": "array", "items": S}}, ["product", "score", "reasons"])),
     ToolSpec("set_status", "internal",
-             "They declined (declined), asked to hear nothing more (opted_out), or agreed to a pilot (pilot_agreed).",
-             obj({"status": {"enum": ["declined", "opted_out", "pilot_agreed"]}, "why": S, "source_event": EVENT},
+             "They declined (declined), asked to hear nothing more (opted_out), agreed to a pilot (pilot_agreed), or "
+             "want what only the owner can give, such as a discount, other terms or an answer the evidence does not "
+             "hold (handed_to_owner: say why; the owner is told and takes them over).",
+             obj({"status": {"enum": ["declined", "opted_out", "pilot_agreed", "handed_to_owner"]}, "why": S,
+                  "source_event": EVENT},
                  ["status", "why"])),
     ToolSpec("schedule_followup", "internal", "Come back to this person after some business days if they have not replied.",
              obj({"after_business_days": {"type": "integer", "minimum": 1, "maximum": 20}, "why": S},
@@ -63,7 +66,8 @@ SPECS = [
              "They named a colleague to talk to: add them, with the address exactly as written in their message.",
              obj({"name": S, "address": S, "role": {"type": "string"}, "source_event": EVENT},
                  ["name", "address", "source_event"])),
-    ToolSpec("forget_person", "internal", "They asked to be forgotten: erase what we hold about them.",
+    ToolSpec("forget_person", "internal", "They asked to be forgotten or to have what we hold deleted: erase it. Asking "
+             "to stop or to be taken off a list is an opt-out (set_status opted_out), not this.",
              obj({"why": S, "source_event": EVENT}, ["why"])),
     ToolSpec("send_message", "effect",
              "Write to this person. message_kind: first, followup or reply. The body ends with the signature line from "

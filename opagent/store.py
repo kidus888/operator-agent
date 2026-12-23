@@ -307,6 +307,7 @@ class Store:
         self.db.execute("PRAGMA secure_delete=ON")       # freed space is zeroed, so a forgotten value leaves no trace (T7)
         self._depth = 0
         self._pending: list[tuple[str, dict]] = []
+        self._after: list = []                       # what runs once the current transaction commits
         self.mirror_dir = self.path.parent / "mirror"
         self.migrate()
 
@@ -329,12 +330,25 @@ class Store:
         except BaseException:
             self.db.execute("ROLLBACK")
             self._pending.clear()
+            self._after.clear()
             raise
         else:
             self.db.execute("COMMIT")
             self._flush()
+            self._depth = 0
+            after, self._after = self._after, []
+            for fn in after:
+                fn()
         finally:
             self._depth = 0
+
+    def after_commit(self, fn) -> None:
+        """Run `fn` once the current transaction commits (at once outside one; never if it rolls back): for what
+        SQLite will not do inside a transaction, such as a WAL checkpoint."""
+        if self._depth:
+            self._after.append(fn)
+        else:
+            fn()
 
     def mirror(self, name: str, row: dict) -> None:
         """Queue `row` for the `name` mirror. Outside a transaction it is written at once."""

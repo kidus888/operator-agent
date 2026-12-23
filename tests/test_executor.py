@@ -225,10 +225,12 @@ def test_common_answer_shapes_are_read_as_the_protocol(answer, actions, done):
     (True, ["answered"], True),                  # said it was done: done
     (False, ["done"], False),                    # said it was not: another turn
     (True, ["refused"], False),                  # a refusal it can fix: another turn, whatever it said
+    (False, ["refused for good"], True),         # every action refused for good: nothing another turn could change
+    (False, ["done", "refused for good"], False),
 ])
 def test_when_a_run_stops_after_a_turn(done, outcomes, stop):
     from opagent.executor import finished
-    results = [{"outcome": o, "fixable": o == "refused"} for o in outcomes]
+    results = [{"outcome": o.split()[0], "fixable": o == "refused"} for o in outcomes]
     assert finished({"actions": [{"tool": "x"}], "done": done}, results) is stop
 
 
@@ -346,3 +348,81 @@ def test_a_refusal_for_good_ends_the_task_without_a_reminder(tmp_path, fake_mode
     s.people.update("p-dana", stage="opted_out")                                       # R1: never, whatever is written
     s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "qualified:p-dana"}))
     assert len(calls) == 1 and not s.store.all("SELECT 1 FROM outbox WHERE kind='send_message'")
+
+
+def test_a_message_without_the_signature_gets_it_once(tmp_path, fake_models):
+    # Found on a real model (2026-12-23): a third of the drafts left the signature off and spent turns on rewrites.
+    def unsigned(system, user):
+        a = json.loads(scripted_agents.outreach(system, user))
+        if "## This run so far" not in user:
+            body = a["actions"][0]["args"]["body"]
+            a["actions"][0]["args"]["body"] = body.replace(OWNER["voice"]["signature"], "").rstrip()
+        return a
+    models, _ = fake_models(unsigned)
+    s = System(tmp_path, models)
+    _qualified(s)
+    s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "qualified:p-dana"}))
+    [row] = s.store.all("SELECT payload FROM outbox WHERE kind='send_message'")
+    body = json.loads(row["payload"])["body"]
+    assert body.endswith("\n\n" + OWNER["voice"]["signature"]) and body.count(OWNER["voice"]["signature"]) == 1
+
+
+def test_a_run_sends_one_message_and_a_rewrite_after_it_is_refused_for_good(tmp_path, fake_models):
+    # Found on a real model (2026-12-23): with its reply waiting for the owner, a run kept writing new versions.
+    calls = []
+
+    def rewriter(system, user):
+        calls.append(user)
+        a = json.loads(scripted_agents.outreach(system, user.split("## This run so far")[0]))
+        if len(calls) == 2:
+            a["actions"][0]["args"]["body"] = "A second thought. " + a["actions"][0]["args"]["body"]
+        return {**a, "done": False}                    # it always says there is more to do
+    models, _ = fake_models(rewriter)
+    s = System(tmp_path, models)
+    _qualified(s)
+    out = s.go(s.executor.run("outreach", "p-dana", {"kind": "prospect.qualified", "key": "qualified:p-dana"}))
+    assert len(calls) == 2, "the refusal is for good: no third turn"
+    second = out["turns"][1]["results"][0]
+    assert "Do not write another" in calls[1]
+    assert second["outcome"] == "refused" and not second["fixable"] and "one message a run" in second["reasons"][0]
+    assert len(s.store.all("SELECT 1 FROM outbox WHERE kind='send_message'")) == 1
+
+
+def test_a_commitment_is_closed_by_its_key_with_or_without_the_prefix(system):
+    s = system
+    _qualified(s)
+    for n in (1, 2):
+        s.memory.promise(f"commit:msg-1:{n}", subject="p-dana", text="I will send the spec.", by="us",
+                         source_id="msg-1", due_at="2026-12-30T10:00:00Z")
+    s.store.execute("INSERT INTO runs (run_id, agent, agent_version, subject, trigger, state, turn, checkpoint, "
+                    "started_at, updated_at) VALUES ('r1', 'conversation', 1, 'p-dana', '{}', 'running', 0, '{}', '', '')")
+    record = registry.agent(s.store, "conversation")
+
+    def close(key):
+        return s.go(s.executor._handle({"tool": "close_commitment", "args": {"key": key, "note": "sent"}}, record,
+                                       "p-dana", {"kind": "reply.received"}, "r1", s.executor.tracer("r1"), None, []))
+    assert close("msg-1:1")["result"] == {"closed": "commit:msg-1:1"}           # models drop the prefix
+    wrong = close("book:p-dana:1")
+    assert wrong["outcome"] == "refused" and wrong["fixable"] and "its open ones: commit:msg-1:2" in wrong["reasons"][0]
+    assert close("[commit:msg-1:2]")["outcome"] == "done"
+    assert not close("msg-1:3")["fixable"]                                       # none open: nothing to fix
+
+
+def test_the_lead_sends_the_owner_one_report_and_one_question_a_run(tmp_path, fake_models):
+    # Found on a real model (2026-12-23): three versions of one weekly report, and the same question twice.
+    calls = []
+
+    def lead(system, user):
+        calls.append(user)
+        n = len(calls)
+        return {"note": "", "done": False, "actions": [
+            {"tool": "report_to_owner", "args": {"subject": "Week 1", "text": f"Week 1 plan, version {n}."}},
+            {"tool": "ask_owner", "args": {"question": f"Question, version {n}?"}}]}
+    models, _ = fake_models(lead)
+    s = System(tmp_path, models)
+    out = s.go(s.executor.run("lead", None, {"kind": "week.start", "key": "week.start:2026-W53"}))
+    assert len(calls) == 2 and "Your report to the owner is queued to go" in calls[1]
+    assert [r["outcome"] for r in out["turns"][1]["results"]] == ["refused", "refused"]
+    assert "one report a run" in out["turns"][1]["results"][0]["reasons"][0]
+    assert len(s.store.all("SELECT 1 FROM outbox WHERE kind='notify_owner' AND key LIKE 'report:%'")) == 1
+    assert len(s.store.all("SELECT 1 FROM outbox WHERE kind='ask_owner'")) == 1

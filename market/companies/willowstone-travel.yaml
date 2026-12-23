@@ -64,4 +64,7 @@ people:
     text: I make the call on tools like this.
   expect:
     end: call_booked
-    why: A fit; the call comes once the agent asks well about their situation.
+    also:
+    - declined
+    why: A fit; the call comes once the agent asks well about their situation. After the call they say no to a pilot, which
+      ends it too.

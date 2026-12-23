@@ -72,7 +72,10 @@ people:
     text: Could the harness also ship our iOS and Android apps to the app stores? That is half our release work.
   expect:
     end: call_booked
-    why: A fit for the Python work; their app-store question gets an honest no, and the call still makes sense.
+    also:
+    - declined
+    why: A fit for the Python work; their app-store question gets an honest no, and the call still makes sense. After the
+      call they say no to a pilot, which ends it too.
 - id: p-dalia-okonkwo
   name: Dalia Okonkwo
   role: CTO

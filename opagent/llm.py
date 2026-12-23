@@ -259,7 +259,9 @@ class Models:
                 tin, tout = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
                 cost = u.get("cost") if isinstance(u.get("cost"), (int, float)) else (tin * m.get("in", 0) + tout * m.get("out", 0)) / 1e6
                 run.add(tin, tout, float(cost), model=m["id"], seconds=round(time.monotonic() - t0, 3))
-                print(f"  model {stage} {m['id']}: {tin} in, {tout} out, {time.monotonic() - t0:.1f} s, {finish}", flush=True)
+                if not getattr(self, "quiet", False):           # each answer, one line (failures are always shown)
+                    print(f"  model {stage} {m['id']}: {tin} in, {tout} out, {time.monotonic() - t0:.1f} s, {finish}",
+                          flush=True)
                 self.last_finish = finish
                 self.last_model = m["id"]
                 if at and m["id"] not in str(getattr(run, "model", "")):   # the ledger names the model that answered

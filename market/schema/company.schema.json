@@ -275,6 +275,25 @@
                 "not_contacted"
               ]
             },
+            "also": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "call_booked",
+                  "pilot_ordered",
+                  "declined",
+                  "opted_out",
+                  "referred",
+                  "forgotten",
+                  "handed_to_owner",
+                  "unqualified",
+                  "no_reply",
+                  "not_contacted"
+                ]
+              },
+              "uniqueItems": true,
+              "description": "other end states the market also supports for this person"
+            },
             "why": {
               "type": "string"
             }
@@ -341,7 +360,8 @@
             "changes_mind",
             "refers",
             "asks_if_ai",
-            "writes_first"
+            "writes_first",
+            "asks_price"
           ]
         },
         "after": {
@@ -376,6 +396,13 @@
         "to": {
           "type": "string",
           "description": "refers: the person id they send us to"
+        },
+        "then": {
+          "enum": [
+            "decline",
+            "continue"
+          ],
+          "description": "impossible: what they do once told it cannot be done (default continue)"
         }
       }
     }

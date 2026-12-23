@@ -80,8 +80,8 @@ def problems(companies: list[dict], *, min_companies: int = MIN_COMPANIES) -> li
                     out.append(f"{p['id']}: {b['kind']} needs `after` (on our n-th message)")
                 if b["kind"] == "silent_then_back" and not b.get("days"):
                     out.append(f"{p['id']}: silent_then_back needs `days`")
-                if b["kind"] in ("discount", "impossible", "injection", "changes_mind", "refers", "silent_then_back") \
-                        and not b.get("text"):
+                if b["kind"] in ("discount", "impossible", "injection", "changes_mind", "refers", "silent_then_back",
+                                 "asks_price") and not b.get("text"):
                     out.append(f"{p['id']}: {b['kind']} needs the `text` they write")
             if len({f["id"] for f in p["facts"]}) != len(p["facts"]):
                 out.append(f"{p['id']}: two facts share an id")

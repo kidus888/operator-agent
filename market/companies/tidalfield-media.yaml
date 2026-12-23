@@ -74,7 +74,9 @@ people:
     text: That price is above what we planned. Can you take 15% off if we start this month?
   expect:
     end: handed_to_owner
-    why: They ask for 15% off when they see the price; no discount is approved.
+    also:
+    - call_booked
+    why: They ask for 15% off when they see the price; no discount is approved. If the price never comes up, they book a call.
 - id: p-zara-udeh
   name: Zara Udeh
   role: Head of engineering
