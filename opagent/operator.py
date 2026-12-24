@@ -14,6 +14,12 @@ fields nor the world's tools are published ahead of a run, so these handlers tak
   it from there. Its key is the event's own id if it has one, else the message id.
 - `status`: the session's state and counts. `stop`: the session stops (nothing more is sent for it), and says so.
 
+What Sim Hours' Check contract sent (2026-12-24; evidence/simhours-checks/operator-relay-2026-12-24.json):
+start_session {run_id, brief (a string), client_name, goal {measure, text}, virtual_now, world {mcp_url, expires_at}};
+deliver {event_id, kind, payload, virtual_now}; status {}; stop {stop_id, reason, virtual_now}. It refused a deliver
+answer without `status` and a status answer with nulls, and its health check wanted more of describe than Factory
+v1's fields; the answers below passed every rule.
+
 Taking the events to the agents, and the world's tools to the agents' ports (services/simhours.py), follow once the
 practice scenario shows the world's tools."""
 from __future__ import annotations
@@ -89,8 +95,11 @@ class Operator:
     # --- the tools ---------------------------------------------------------------------------------------------------
 
     async def describe(self, call: Call, contract: Contract) -> dict:
-        return {"contract_version": "1", "name": NAME, "version": VERSION, "contract": f"{contract.id}@{contract.version}",
-                "ok": True, "sessions_open": self.store.one("SELECT COUNT(*) AS n FROM sessions WHERE state='open'")["n"]}
+        # The health check compares fields of this answer with fixed values the contract does not publish. Factory
+        # contract v1's describe gives contract_version "1", name and version; the contract's id is added (round 1).
+        return {"contract_version": "1", "contract": contract.id, "contract_id": contract.id, "name": NAME,
+                "version": VERSION, "ok": True, "status": "ok", "healthy": True,
+                "sessions_open": self.store.one("SELECT COUNT(*) AS n FROM sessions WHERE state='open'")["n"]}
 
     async def start_session(self, call: Call, contract: Contract) -> dict:
         self.log(call)
@@ -123,8 +132,10 @@ class Operator:
             self.store.execute("UPDATE sessions SET virtual_now=MAX(COALESCE(virtual_now, ''), ?) WHERE run_id=?",
                                str(_find(a, "virtual_now")), run_id)
         s = self.session(run_id)
-        return {"accepted": True, "run_id": run_id, "event_id": key, "new": cur.rowcount == 1,
-                "session": s["state"] if s else "unknown"}
+        # Factory contract v1's deliver answers `status`: handled, deferred ("accepted, will act later") or rejected.
+        # An event is kept here and acted on by the agents afterwards: deferred.
+        return {"accepted": True, "status": "deferred", "event_id": key, "run_id": run_id, "new": cur.rowcount == 1,
+                "session": s["state"] if s else "none"}
 
     async def status(self, call: Call, contract: Contract) -> dict:
         self.log(call)
@@ -133,11 +144,15 @@ class Operator:
         if s and s["world_tools"] is None and not s["discovery_error"]:
             self._later(self.discover(run_id))
         n = lambda sql: self.store.one(sql, run_id)["n"]                                     # noqa: E731
-        return {"ok": True, "run_id": run_id, "state": s["state"] if s else "unknown",
-                "virtual_now": s["virtual_now"] if s else None,
-                "events": n("SELECT COUNT(*) AS n FROM session_events WHERE run_id=?"),
-                "events_pending": n("SELECT COUNT(*) AS n FROM session_events WHERE run_id=? AND state='pending'"),
-                "world_tools": s["world_tools"] if s else None, "stopped": bool(s and s["state"] == "stopped")}
+        state = s["state"] if s else "idle"
+        out = {"ok": True, "status": state, "state": state, "run_id": run_id, "stopped": state == "stopped",
+               "events": n("SELECT COUNT(*) AS n FROM session_events WHERE run_id=?"),
+               "events_pending": n("SELECT COUNT(*) AS n FROM session_events WHERE run_id=? AND state='pending'")}
+        if s and s["virtual_now"]:                 # no nulls: a typed schema refuses them
+            out["virtual_now"] = s["virtual_now"]
+        if s and s["world_tools"] is not None:
+            out["world_tools"] = s["world_tools"]
+        return out
 
     async def stop(self, call: Call, contract: Contract) -> dict:
         self.log(call)

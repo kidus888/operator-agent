@@ -40,7 +40,9 @@ on a contract-check endpoint (`evidence/simhours-checks/contract-check-relay-202
 the operator contract's handlers (`opagent/operator.py`): a session per Sim Hours run, its door tokens kept in the store
 and out of every file, the world's tools learned at the start with MCP `tools/list` and saved, each delivered event
 kept once, status and stop; every call's arguments are kept with tokens hidden and URLs cut to their host, since the
-contract's exact fields are learned from its calls (`tests/test_operator.py`). The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
+contract's exact fields are learned from its calls (`tests/test_operator.py`). On Sim Hours, an operator endpoint on
+the relay passes Check health and Check contract (10 of 10 rows) on the second round; the first round's three
+failures, the answers that fixed them and the sample calls are in `evidence/simhours-checks/operator-relay-2026-12-24.json`. The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
 published).
 
 ## Layout so far

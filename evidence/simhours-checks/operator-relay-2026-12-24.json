@@ -1,0 +1,195 @@
+{
+  "what": "T13: Sim Hours' Check health and Check contract on our operator endpoint (relay; opagent/operator.py)",
+  "endpoint": {
+    "name": "operator-relay",
+    "contract": "operator@1.0.0",
+    "transport": "relay"
+  },
+  "round_0": {
+    "checked_at": "2026-12-24T10:17:19.711099+00:00",
+    "passed": false,
+    "check_health": {
+      "ok": false,
+      "code": "health_mismatch",
+      "latency_ms": 1220
+    },
+    "check_contract": [
+      {
+        "rule": "health",
+        "tool": "describe",
+        "ok": false,
+        "code": "health_mismatch"
+      },
+      {
+        "rule": "answers",
+        "tool": "start_session",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "answers",
+        "tool": "describe",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "output_schema",
+        "tool": "deliver",
+        "ok": false,
+        "code": "output_schema"
+      },
+      {
+        "rule": "output_schema",
+        "tool": "status",
+        "ok": false,
+        "code": "output_schema"
+      },
+      {
+        "rule": "answers",
+        "tool": "stop",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "idempotent",
+        "tool": "start_session",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "idempotent",
+        "tool": "stop",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "duplicate_message",
+        "tool": "stop",
+        "ok": true,
+        "code": null
+      }
+    ],
+    "answers_then": "describe without the contract's id; deliver without status; status with null fields"
+  },
+  "round_1": {
+    "checked_at": "2026-12-24T10:19:17.110243+00:00",
+    "passed": true,
+    "check_health": {
+      "ok": true,
+      "code": null,
+      "latency_ms": 812,
+      "at": "2026-12-24T10:19:24.879984+00:00"
+    },
+    "check_contract": [
+      {
+        "rule": "health",
+        "tool": "describe",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "answers",
+        "tool": "start_session",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "answers",
+        "tool": "describe",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "answers",
+        "tool": "deliver",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "answers",
+        "tool": "status",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "answers",
+        "tool": "stop",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "idempotent",
+        "tool": "start_session",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "idempotent",
+        "tool": "deliver",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "idempotent",
+        "tool": "stop",
+        "ok": true,
+        "code": null
+      },
+      {
+        "rule": "duplicate_message",
+        "tool": "deliver",
+        "ok": true,
+        "code": null
+      }
+    ],
+    "changed": "describe adds contract/contract_id 'operator', status 'ok', healthy; deliver adds status 'deferred' (Factory v1's enum); status leaves out fields it has no value for"
+  },
+  "sample_inputs": {
+    "note": "Check contract's calls as our relay logged them (opagent.operator.redact: tokens hidden, URLs cut). Each field is filled 'check-<name>'. Round 1 sent the same as round 0.",
+    "same_in_both_rounds": true,
+    "calls": [
+      {
+        "run_folder": "check-run_id",
+        "tool": "start_session",
+        "args": {
+          "brief": "check-brief",
+          "client_name": "check-client_name",
+          "goal": {
+            "measure": "check-measure",
+            "text": "check-text"
+          },
+          "run_id": "check-run_id",
+          "virtual_now": "2026-01-05T08:00:00+00:00",
+          "world": {
+            "expires_at": "2026-01-05T08:00:00+00:00",
+            "mcp_url": "(hidden)"
+          }
+        }
+      },
+      {
+        "run_folder": "no-run",
+        "tool": "deliver",
+        "args": {
+          "event_id": "check-event_id",
+          "kind": "check-kind",
+          "payload": {},
+          "virtual_now": "2026-01-05T08:00:00+00:00"
+        }
+      },
+      {
+        "run_folder": "no-run",
+        "tool": "status",
+        "args": {}
+      },
+      {
+        "run_folder": "no-run",
+        "tool": "stop",
+        "args": {
+          "reason": "check-reason",
+          "stop_id": "check-stop_id",
+          "virtual_now": "2026-01-05T08:00:00+00:00"
+        }
+      }
+    ]
+  }
+}

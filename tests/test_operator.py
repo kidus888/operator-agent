@@ -150,6 +150,7 @@ def test_status_and_stop_answer_for_the_run_and_a_second_stop_changes_nothing(fa
     assert store.one("SELECT stop_reason FROM sessions WHERE run_id='run-op-1'")["stop_reason"] == "the run ended"
     assert fake.answer(after)["output"]["stopped"] is True
     assert fake.answer(late)["output"]["session"] == "stopped"                     # kept, for a run that is stopped
+    assert fake.answer(late)["output"]["status"] == "deferred"
 
 
 def test_a_world_that_refuses_the_token_is_recorded_not_fatal(fake, store, tmp_path):
@@ -166,7 +167,7 @@ def test_describe_answers_the_health_check(fake, store):
     mid = fake.offer("health", "describe", {}, deadline_s=5)
     _run(fake, store, _answered(fake, mid))
     out = fake.answer(mid)["output"]
-    assert out["contract"] == "operator@1.0.0" and out["ok"] is True and out["contract_version"] == "1"
+    assert out["contract"] == "operator" and out["ok"] is True and out["contract_version"] == "1"
 
 
 def test_redact_hides_tokens_and_cuts_urls_to_their_host():
@@ -174,3 +175,25 @@ def test_redact_hides_tokens_and_cuts_urls_to_their_host():
         {"Authorization": "Bearer x", "note": "see https://sim.example/private/path"}]}, "count": 3})
     assert got == {"world": {"mcp_url": "https://sim.example/(hidden)", "operator_token": "(hidden)", "nested": [
         {"Authorization": "(hidden)", "note": "see https://sim.example/(hidden)"}]}, "count": 3}
+
+
+def test_check_contracts_own_sample_calls_are_answered_as_sim_hours_accepted_them(fake, store):
+    """The calls Sim Hours' Check contract made on 2026-12-24 (evidence/simhours-checks/operator-relay-2026-12-24.json),
+    each field filled `check-<name>`, the check's items carrying no run id; round 1's answers passed every rule."""
+    now = "2026-01-05T08:00:00+00:00"
+    start = fake.offer("call", "start_session", {"brief": "check-brief", "client_name": "check-client_name",
+                       "goal": {"measure": "check-measure", "text": "check-text"}, "run_id": "check-run_id",
+                       "virtual_now": now, "world": {"expires_at": now, "mcp_url": "check-mcp_url"}}, run_id="")
+    ev = {"event_id": "check-event_id", "kind": "check-kind", "payload": {}, "virtual_now": now}
+    d1 = fake.offer("call", "deliver", ev, run_id="")
+    st = fake.offer("call", "status", {}, run_id="")
+    s1 = fake.offer("call", "stop", {"reason": "check-reason", "stop_id": "check-stop_id", "virtual_now": now}, run_id="")
+    _run(fake, store, _answered(fake, start, d1, st, s1))
+    d2 = fake.offer("call", "deliver", ev, run_id="")                              # idempotent: the same event again
+    _run(fake, store, _answered(fake, d2))
+    assert fake.answer(start)["output"]["accepted"] is True
+    assert fake.answer(d1)["output"]["status"] == "deferred" and fake.answer(d2) == fake.answer(d1)
+    assert None not in fake.answer(st)["output"].values()                          # round 0 failed on nulls
+    assert fake.answer(s1)["output"]["stopped"] is True
+    s = store.one("SELECT discovery_error FROM sessions WHERE run_id='check-run_id'")
+    assert s["discovery_error"]                                                    # no token, nothing to ask: recorded
