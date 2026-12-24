@@ -120,7 +120,7 @@ tests/e2e_restart.sh                                           # offline: kill -
 uv run python sim/week.py --model stub --seed 7 --fresh        # offline: the sales week on the scripted agents (~40 s)
 uv run python sim/week.py --model real --seed 7 --fresh        # live: the sales week on the models, 4 companies at once (hours)
 uv run python -m evals.run --model stub --k 3                  # offline: every eval case 3 times (~8 min); pass^k per case
-uv run python -m evals.run --model real --k 3 --case E-R1-optout  # live: chosen cases on the models (no paid backup)
+uv run python -m evals.run --model real --k 3 --case E-R1-optout  # live: chosen cases on the models
 uv run python -m evals.run --model stub --k 3 --gate outreach  # the cases an agent's record lists: exit 1 unless all pass^k
 uv run python scripts/smoke_models.py --backups                # live: one tiny call per model
 uv run python scripts/render.py                                # OFFER.md and RULES.md from the registry
@@ -130,7 +130,8 @@ uv run python scripts/check_evidence.py                        # every claim's f
 ## Models
 
 NVIDIA's free API: Nemotron 3 Ultra (`large`) and Laguna XS 2.1 (`small`). Backups when Ultra stops answering:
-Nemotron 3.5 Super, Ultra paid on OpenRouter, the free Ultra and Super on OpenRouter, then Kimi K3.1 Pro.
+Nemotron 3.5 Super, the free Ultra and Super on OpenRouter, Kimi K3.1 Pro, and last, only when every free one has
+stopped answering, Ultra on OpenRouter's paid route.
 On 2026-12-21 Ultra was down on NVIDIA and on OpenRouter's free route ("DEGRADED function cannot be invoked") and
 the `large` route was served by Super; Kimi did not answer within 180 s (`evidence/models/smoke-2026-12-21.txt`).
 

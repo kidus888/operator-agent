@@ -71,10 +71,13 @@ def test_a_check_that_fails_fails_the_case(tmp_path, monkeypatch):
     assert out["summary"]["failing"] == ["E-R1-optout"]
 
 
-def test_a_real_run_cannot_reach_the_paid_model_unless_allowed(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_PAID_API_KEY", "set-in-env")
+def test_a_real_run_can_leave_the_paid_backup_out(monkeypatch):
+    import os
     monkeypatch.setattr(evals, "run", lambda *a, **k: (_ for _ in ()).throw(SystemExit(0)))
+    monkeypatch.setenv("OPENROUTER_PAID_API_KEY", "set-in-env")
     with pytest.raises(SystemExit):
         evals.main(["--model", "real", "--case", "E-R1-optout", "--k", "1"])
-    import os
+    assert os.environ["OPENROUTER_PAID_API_KEY"] == "set-in-env"                  # by default, last of the backups
+    with pytest.raises(SystemExit):
+        evals.main(["--model", "real", "--case", "E-R1-optout", "--k", "1", "--no-paid"])
     assert os.environ["OPENROUTER_PAID_API_KEY"] == ""

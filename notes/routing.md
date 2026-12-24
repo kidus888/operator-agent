@@ -5,7 +5,7 @@ back to, and whether it thinks before answering.
 
 | Route | Model (backups) | Thinking | Used for |
 | --- | --- | --- | --- |
-| `large` | Nemotron 3 Ultra (Super, Ultra on OpenRouter, Super on OpenRouter, Kimi) | on | Messages to prospects; the lead's plan and report |
+| `large` | Nemotron 3 Ultra (Super, Ultra on OpenRouter, Super on OpenRouter, Kimi; last, Ultra on OpenRouter's paid route) | on | Messages to prospects; the lead's plan and report |
 | `large_fast` | the same | off | Only an answer with a short deadline, if the operator contract has one |
 | `small` | Laguna XS 2.1 | (no switch) | Reading replies (intent, injection), the market's personas, fact gating |
 

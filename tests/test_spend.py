@@ -194,6 +194,9 @@ def test_a_route_thinking_switch_reaches_every_backup_in_its_own_spelling(monkey
     assert backups["nvidia/nemotron-3.5-super-vl-120b-a12b"] == {"chat_template_kwargs": {"enable_thinking": True}}
     assert backups["nvidia/nemotron-3-ultra-550b-a55b:free"] == {"reasoning": {"enabled": True}}
     assert backups["moonshotai/kimi-k3.1-pro"] == {"reasoning_effort": "low"}           # no switch: its own setting
+    chain = models.backups("large")                     # the paid route only after every free one has stopped answering
+    assert chain[-1]["id"] == "nvidia/nemotron-3-ultra-550b-a55b:nitro" and chain[-1]["provider"] == "openrouter_paid"
+    assert all(b["provider"] != "openrouter_paid" for b in chain[:-1]) and len(chain) == 5
     assert {b["id"]: b["params"] for b in models.backups("large_fast")}["nvidia/nemotron-3.5-super-vl-120b-a12b"] == \
         {"chat_template_kwargs": {"enable_thinking": False}}
     assert models.model("small")["params"] == {}

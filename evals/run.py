@@ -15,7 +15,8 @@ times differ from one trial to the next; on `real` the models differ too. Result
 `evals/results/<git sha>[-dirty]-<model>.json`, with the registry versions (agents, owner, products) the cases ran on:
 a later run of the same version and model adds its cases to the same file. The trials' folders are under `var/evals/`.
 
-`--model real` uses the routes in config/models.yaml, without the paid OpenRouter backup unless `--allow-paid`."""
+`--model real` uses the routes in config/models.yaml, the paid OpenRouter route last of their backups (as the
+system does); `--no-paid` leaves it out."""
 from __future__ import annotations
 
 import argparse
@@ -217,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--k", type=int, default=3)
     ap.add_argument("--case", action="append", default=[], help="a case id (with all its variants), or a variant's")
     ap.add_argument("--gate", metavar="AGENT", help="only the cases this agent's record lists; exit 1 unless all pass^k")
-    ap.add_argument("--allow-paid", action="store_true", help="let a real run fall back to the paid OpenRouter model")
+    ap.add_argument("--no-paid", action="store_true", help="leave the paid OpenRouter model out of the backups")
     ap.add_argument("--list", action="store_true", help="list the cases and their origins")
     a = ap.parse_args(argv)
     cases = load_cases()
@@ -225,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         for cid, c in cases.items():
             print(f"{cid:42} {', '.join(c['origin'])}")
         return 0
-    if a.model == "real" and not a.allow_paid:
+    if a.model == "real" and a.no_paid:
         os.environ["OPENROUTER_PAID_API_KEY"] = ""          # .env is read with setdefault: this stays empty
     wanted = set(a.case) | (listed(a.gate) if a.gate else set())
     missing = sorted(w for w in wanted if w not in cases and not any(c["case"] == w for c in cases.values()))

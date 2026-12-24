@@ -16,7 +16,8 @@ models:   # USD per million tokens at published prices (Week 2, read 2026-12-14)
   # reasoning = OpenRouter's reasoning.enabled. A route's `thinking` (below) reaches its model and every backup, each in
   # its own spelling; a model without the key keeps its own setting.
   large:    {provider: nvidia, id: "nvidia/nemotron-3-ultra-550b-a55b", in: 0.30, out: 1.20, thinking: template,
-             backup: [super, ultra_paid, or_ultra, or_super, kimi]}
+             backup: [super, or_ultra, or_super, kimi, ultra_paid]}   # every free model first; the paid one
+             # only when they have all stopped answering (the owner's decision, 2026-12-24)
   small:    {provider: nvidia, id: "poolside/laguna-xs-2.1", in: 0.06, out: 0.12}     # unofficial listing price
   super:    {provider: nvidia, id: "nvidia/nemotron-3.5-super-vl-120b-a12b", in: 3.0, out: 15.0, thinking: template}
   kimi:     {provider: nvidia, id: "moonshotai/kimi-k3.1-pro", in: 3.0, out: 15.0, params: {reasoning_effort: low}}
