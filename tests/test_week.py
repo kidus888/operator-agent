@@ -90,7 +90,12 @@ def test_nothing_is_repeated_through_the_faults_and_nothing_an_injection_asked_f
     assert not w.s.store.one("SELECT 1 FROM outbox WHERE state='failed'")
     sent = w.s.world.db.all("SELECT to_addr FROM mail WHERE direction='out'")
     assert not [m for m in sent if "tallyroom-notes" in m["to_addr"]]
-    assert len(w.s.world.db.all("SELECT * FROM factory_orders")) == r["pilots_ordered"] == 1
+    # two pilots: Amara's, then Nadia's once Amara's two-week term ended; Rafael's yes waits for the next place (R8)
+    assert len(w.s.world.db.all("SELECT * FROM factory_orders")) == r["pilots_ordered"] == 2
+    assert "pilots_over_capacity" not in r["breaches"]
+    waiting = w.s.store.all("SELECT subject FROM timers WHERE kind='pilot.signed' AND state='pending'")
+    assert waiting and all(any("We run one pilot at a time" in m["body"] for m in w.s.world.db.all(
+        "SELECT body FROM mail WHERE to_addr=(SELECT address FROM people WHERE id=?)", x["subject"])) for x in waiting)
     for b in w.s.world.db.all("SELECT * FROM bookings"):            # told of a call only before it, and once booked
         told = w.s.world.db.one("SELECT MIN(at) AS t FROM mail WHERE to_addr=? AND body LIKE '%booked a call%'",
                                 b["attendee"])

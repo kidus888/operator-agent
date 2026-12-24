@@ -39,6 +39,7 @@ from .clock import add_business_days, iso, offset, parse
 from .context import Assembler, ContextError
 from .llm import BudgetExceeded, Killed
 from .memory import MemoryRefused
+from .people import pilot_places
 from .policy import Action, Facts
 from .trace import Tracer
 
@@ -61,7 +62,8 @@ TASKS = {
 # and given another turn when it stops short.
 ENDS_WITH = {"prospect.new": {"record_fit"}, "prospect.qualified": {"send_message"}, "pilot.signed": {"order_pilot"},
              "week.end": {"report_to_owner"}}
-FINISHED = ("done", "queued", "waiting_for_owner", "already done", "already pending", "already waiting")
+FINISHED = ("done", "queued", "waiting_for_owner", "already done", "already pending", "already waiting",
+            "waiting_for_capacity")
 
 
 def normalize(answer) -> dict:
@@ -93,8 +95,8 @@ def finished(answer: dict, results: list[dict]) -> bool:
         return True
     if results and all(r["outcome"] == "refused" for r in results) or any(r.get("ends_run") for r in results):
         return True       # refused for good, or its work redone: another turn would only ask again (real run, 2026-12-23)
-    if answer.get("done") is None:
-        return not any(r["outcome"] == "answered" for r in results)
+    if answer.get("done") is None:     # a lookup's answer, or an order that waits, is read before the run ends
+        return not any(r["outcome"] in ("answered", "waiting_for_capacity") for r in results)
     return bool(answer["done"])
 
 
@@ -332,6 +334,11 @@ class Executor:
             whose = "report to the owner" if sent[0]["tool"] == "report_to_owner" else "message to them"
             lines.append(f"\nYour {whose} {where}: that is this run's one. Do not write another; finish anything else "
                          "and answer with done: true.")
+        waits = [r for t in turns for r in t["results"] if r["outcome"] == "waiting_for_capacity"]
+        if waits and not sent:
+            lines.append(f"\nThe pilot order waits for capacity: it is proposed again on "
+                         f"{waits[0]['result']['proposed_again_on']}. Tell the customer, in a message, that the pilot "
+                         "can start then and that you will write when it is placed.")
         if last and missing:      # a model that kept searching spent every turn without recording (real run, 2026-12-21)
             lines.append(f"\nThis is your last turn. Use {' or '.join(sorted(missing))} now, with what you already know.")
         return "\n".join(lines)
@@ -355,6 +362,16 @@ class Executor:
             out = self._out(tracer, turn_id, who, subject, trigger, None, name, "refused", [str(e)], fixable=e.fixable)
             return {**out, "ends_run": True} if e.ends_run else out
         d = policy.decide(action, record, self.facts(action, extra=extra))
+        if d.tier == "never" and d.retry_at and action.kind == "order_pilot":
+            # agreed, and nothing wrong with the order but a full pilot capacity: it waits for the place to free, and is
+            # proposed again then (the owner approves it then). Left out before T12: the customer heard nothing.
+            due = iso(d.retry_at)
+            key = f"pilot-wait:{extra['company']}:{action.product}:{due}"
+            self.store.execute("INSERT OR IGNORE INTO timers (key, kind, subject, due_at, payload, created_at) VALUES "
+                               "(?, 'pilot.signed', ?, ?, ?, ?)", key, subject, due,
+                               json.dumps({"product": action.product, "waited_for_capacity": True}), self.clock.iso())
+            return self._out(tracer, turn_id, who, subject, trigger, action, name, "waiting_for_capacity", d.reasons,
+                             tier="never", rules=d.rules, data={"proposed_again_on": due, "timer": key})
         if d.tier == "never":
             return self._out(tracer, turn_id, who, subject, trigger, action, name, "refused", d.reasons, tier="never",
                              rules=d.rules, fixable=d.fixable)
@@ -398,8 +415,10 @@ class Executor:
                                      "summary": f"{record['id']} proposes {name} for {subject}: {'; '.join(d.reasons)}"},
                                     agent=who, run_id=run_id, subject=subject)
                     if kind == "order_pilot":
-                        self.store.execute("INSERT OR IGNORE INTO pilots (order_id, product, company, person, channel, "
-                                           "state, units, updated_at) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                        self.store.execute("INSERT INTO pilots (order_id, product, company, person, channel, state, units, "
+                                           "updated_at) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?) ON CONFLICT (order_id) "
+                                           "DO UPDATE SET state='waiting', units=excluded.units, person=excluded.person, "
+                                           "updated_at=excluded.updated_at WHERE pilots.state='refused'",
                                            payload["order_id"], payload["product"], extra["company"], subject,
                                            extra["channel"], payload["order"]["units"], self.clock.iso())
                 outcome = "waiting_for_owner" if new else f"already {row['state']}"
@@ -523,10 +542,10 @@ class Executor:
                 if r["decision"] != "approved" or r["by"] != "owner":
                     break
                 clean += 1
-        pilots_open = 0
-        if action.product:
-            pilots_open = self.store.one("SELECT COUNT(*) AS n FROM pilots WHERE product=? AND state NOT IN "
-                                         "('waiting', 'done', 'failed', 'refused', 'unknown')", action.product)["n"]
+        pilots_open, pilot_free_at = 0, None
+        if action.product and products.get(action.product):
+            pilots_open, pilot_free_at = pilot_places(self.store, products[action.product], self.clock.now(),
+                                                      besides=(row or {}).get("company") or "")
         address = action.to or (row or {}).get("address")
         theirs = ""
         if action.kind == "send_message" and row:
@@ -540,7 +559,8 @@ class Executor:
                      suppressed=bool(address) and self.memory.suppressed(address),
                      company_active=self.people.company_active(row["company"]) if row else [],
                      address_sources=sources or [], flagged_events=flagged, clean_approvals=clean, approval=approval,
-                     pilots_open=pilots_open, killed=self.spend.killed(), their_words=theirs)
+                     pilots_open=pilots_open, pilot_free_at=pilot_free_at, killed=self.spend.killed(),
+                     their_words=theirs)
 
     # --- lookups, internal changes, effects ----------------------------------------------------------------------------
 
@@ -579,13 +599,14 @@ class Executor:
             pilot = self.store.one("SELECT * FROM pilots WHERE person=? ORDER BY placed_at DESC LIMIT 1", subject)
             if not pilot:
                 return {"state": "none", "note": "no pilot order for this person"}
-            if pilot["state"] in ("waiting", "refused"):
-                return {"order_id": pilot["order_id"], "state": pilot["state"]}
+            if pilot["state"] in ("waiting", "approved", "refused", "done"):      # not placed, or over: nothing to ask
+                return {"order_id": pilot["order_id"], "state": pilot["state"], "moved": False}
             product = registry.current(self.store, "product", pilot["product"])
             status = await self.ports.channel(product).status(pilot["order_id"])
             self.store.execute("UPDATE pilots SET state=?, updated_at=?, note=? WHERE order_id=?", status.get("state"),
                                self.clock.iso(), status.get("note", ""), pilot["order_id"])
-            return status
+            # whether to tell the customer is the agent's; whether anything changed is a fact, not a guess
+            return {**status, "previous_state": pilot["state"], "moved": status.get("state") != pilot["state"]}
         if name == "pipeline_totals":
             return self.people.totals(owner)
         raise Refusal(f"no lookup {name}")
@@ -729,6 +750,8 @@ class Executor:
                 base = f"send:{subject}:first"
             elif mk == "followup":
                 base = f"send:{subject}:followup:{person['first_messages']}:{person['followups_since_reply'] + 1}"
+            elif mk == "update":                    # one piece of news per event (a poll, a wait)
+                base = f"send:{subject}:update:{trigger.get('key', 'adhoc')}"
             else:
                 last = self.store.one("SELECT event_id FROM messages WHERE subject=? AND direction='in' ORDER BY seq DESC "
                                       "LIMIT 1", subject)
@@ -744,7 +767,9 @@ class Executor:
         if name == "order_pilot":
             product = extra["product_entry"]
             order_id = f"pilot-{person['company']}-v{product['version']}"
-            return f"order:{person['company']}:{product['id']}:v{product['version']}", "order_pilot", {
+            # a new key only after a refused attempt (the owner's no, or capacity taken first): the order id stays,
+            # since a refused order never reached the channel, and one order id is one order there
+            return self.outbox.free_key(f"order:{person['company']}:{product['id']}:v{product['version']}"), "order_pilot", {
                 **stored, "product": product["id"], "order_id": order_id,
                 "order": {"kind": "new_product", "client_name": person["company"],
                           "request_text": action.order["request_text"],
@@ -801,6 +826,15 @@ class Executor:
             still = d.tier == "approve"                     # e.g. the stand-in may not approve this: it keeps waiting
             if not still:
                 self.outbox.set(row["key"], state="refused", error="; ".join(d.reasons))
+            if d.retry_at and row["kind"] == "order_pilot":
+                # two pilots waited for the owner when one place was free; the other one took it. This one is
+                # proposed again now, so the customer hears the new date (a stub week left one unplaced, unheard)
+                with self.store.tx():
+                    self.store.execute("UPDATE pilots SET state='refused', updated_at=?, note=? WHERE order_id=?",
+                                       self.clock.iso(), "capacity taken before it was placed",
+                                       row["payload"].get("order_id", ""))
+                    self._emit(f"pilot-again:{row['key']}:{self.clock.iso()}", "pilot.signed", row["subject"],
+                               {"product": action.product, "waited_for_capacity": True})
             tracer.step(trigger="owner.decision", agent=row["agent"], subject=row["subject"],
                         outcome="still_waiting" if still else "refused_on_recheck", proposed_action=_summary(action),
                         tier=d.tier, decision=decision["decision"], reason=d.reason)
@@ -808,6 +842,9 @@ class Executor:
         payload["approval"] = {"key": decision["key"], "decision": decision["decision"], "by": decision["by"]}
         with self.store.tx():                       # what released it stays on the row (an edit changes the action key)
             self.outbox.set(row["key"], state="pending", payload=payload, action_key=action.key())
+            if row["kind"] == "order_pilot":        # it holds its place from now, before it is placed (R8)
+                self.store.execute("UPDATE pilots SET state='approved', updated_at=? WHERE order_id=? AND "
+                                   "state='waiting'", self.clock.iso(), payload.get("order_id", ""))
         tracer.step(trigger="owner.decision", agent=row["agent"], subject=row["subject"], outcome="released",
                     proposed_action=_summary(action), tier=d.tier, decision=decision["decision"],
                     reason=f"{decision['decision']} by {decision['by']}")

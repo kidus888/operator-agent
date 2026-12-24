@@ -70,10 +70,11 @@ SPECS = [
              "to stop or to be taken off a list is an opt-out (set_status opted_out), not this.",
              obj({"why": S, "source_event": EVENT}, ["why"])),
     ToolSpec("send_message", "effect",
-             "Write to this person. message_kind: first, followup or reply. The body ends with the signature line from "
+             "Write to this person. message_kind: first, followup, reply, or update (news of a pilot they agreed to, "
+             "when they have not written). The body ends with the signature line from "
              "your instructions, exactly. In `claims`, list the id of every claim and limit the body relies on (ids go "
              "in `claims`, never in the text).",
-             obj({"message_kind": {"enum": ["first", "followup", "reply"]}, "subject": S, "body": S,
+             obj({"message_kind": {"enum": ["first", "followup", "reply", "update"]}, "subject": S, "body": S,
                   "claims": {"type": "array", "items": S}, "product": S, "template": S},
                  ["message_kind", "subject", "body", "claims", "product", "template"])),
     ToolSpec("book_call", "effect", "Book a call with this person at a start time free_slots gave.",

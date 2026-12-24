@@ -10,9 +10,39 @@ point declined, opted_out or forgotten; or handed_to_owner (the owner takes them
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 from .clock import parse
 from .policy import Person
+
+# A pilot's states that hold no place (R8): not approved yet, refused, failed, over, or never found by the channel.
+FREE_PILOT = ("waiting", "done", "failed", "refused", "unknown")
+
+
+def pilot_term(product: dict) -> timedelta | None:
+    """How long a placed pilot holds its place: the offer's `pilot.weeks` (None: until it is done or fails)."""
+    weeks = ((product.get("offer") or {}).get("pilot") or {}).get("weeks")
+    return timedelta(weeks=weeks) if weeks else None
+
+
+def pilot_places(store, product: dict, now: datetime, *, besides: str = "") -> tuple[int, datetime | None]:
+    """The product's pilots holding a place (R8), and when the first of them frees it. A pilot holds a place from the
+    owner's approval (so two approved at once cannot both be placed) to the end of its term after it was placed. An
+    approved pilot not yet placed is counted to free a full term from now. `besides`: a company whose own pilot is not
+    counted (its order again is the same order, which the order id makes once, not a second pilot)."""
+    term = pilot_term(product)
+    marks = ", ".join("?" * len(FREE_PILOT))
+    ends: list[datetime | None] = []
+    for r in store.all(f"SELECT state, placed_at FROM pilots WHERE product=? AND company!=? AND state NOT IN ({marks})",
+                       product["id"], besides, *FREE_PILOT):
+        if term is None:
+            ends.append(None)
+            continue
+        end = (parse(r["placed_at"]) if r["placed_at"] else now) + term
+        if end > now:                         # a pilot whose term is over frees its place, whatever its state says
+            ends.append(end)
+    known = [e for e in ends if e is not None]
+    return len(ends), (min(known) if known and len(known) == len(ends) else None)
 
 ACTIVE = ("contacted", "replied", "call_booked", "pilot_agreed", "pilot_ordered", "handed_to_owner")  # outreach (R4)
 FINAL = ("declined", "opted_out", "forgotten", "unfit")
@@ -69,7 +99,7 @@ class People:
                       fit_reasons=r["fit_reasons"], first_messages=r["first_messages"],
                       followups_since_reply=r["followups_since_reply"], last_sent_at=t("last_sent_at"),
                       last_inbound_at=t("last_inbound_at"), declined_at=t("declined_at"), referred_by=r["referred_by"],
-                      role=r.get("role") or "")
+                      role=r.get("role") or "", pilot=r["stage"] in ("pilot_agreed", "pilot_ordered"))
 
     def company_active(self, company: str) -> list[str]:
         marks = ",".join("?" * len(ACTIVE))

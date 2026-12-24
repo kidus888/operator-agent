@@ -5,7 +5,7 @@ the Week 2 delivery harness. It finds teams, writes to them, answers only what t
 calls, and hands signed pilots to the harness through Factory contract v1, over weeks of virtual time, under the
 owner's rules.
 
-Status (2026-12-23): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
+Status (2026-12-24): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
 registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; T3, the state store,
 the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
 records, every call metered, R12's caps checked before each call; and T5, the safety core: every action's policy
@@ -24,8 +24,14 @@ a script (approvals, three edits that teach a style, a refused discount, a price
 two days away with the stand-in answering); and T11, the sales week runner: four weeks of virtual time on that market
 (`sim/week.py`), the clock jumping to whatever is due next, with the week's faults and four restarts, a memory snapshot
 at each week's end, and what it came to: every person's end state against what the market supports, qualified calls
-booked with the evidence for each, pilots ordered, and breaches counted apart (`sim/measure.py`). The plan,
-the brief and notes on Sim Hours are kept privately in `docs/` (not published).
+booked with the evidence for each, pilots ordered, and breaches counted apart (`sim/measure.py`); and T12, the pilot
+hand-off: a signed pilot order reaches Week 2's own front door (run from the Week 2 clone in its own process, with its
+work in a temporary folder) once, through a crash of ours between sending and recording, a duplicate signing and a
+restart of the front door, and its status is read by timer (`tests/test_pilot_week2.py`). A pilot holds the product's
+one place from the owner's approval to the end of its two-week term; a yes that finds the place taken waits for it, and
+the customer is told when it can start; a status that moved reaches the customer as a message the owner approves, and
+one that did not move sends nothing (`tests/test_pilot.py`). The plan, the brief and notes on Sim Hours are kept
+privately in `docs/` (not published).
 
 ## Layout so far
 
@@ -61,6 +67,7 @@ the brief and notes on Sim Hours are kept privately in `docs/` (not published).
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
+| `tests/test_pilot_week2.py`, `tests/conftest.py` | The pilot hand-off against Week 2's own front door, started from the Week 2 clone (`WEEK2_REPO`, default `~/Projects/trp2-delivery-harness`; skipped without it) with a test key and its files in a temporary folder, not its `scripts/serve.sh`, which needs the real key and writes graded records in the clone |
 | `tests/e2e_restart.sh`, `tests/restart_drive.py`, `tests/flow.py` | The restart test: one prospect from new to a placed pilot order, killed (`kill -9`) at each outbox state and mid-run, started again, and compared with an unbroken run |
 | `market/companies/`, `market/schema/` | The simulated market: one file per team (4 written by hand, 28 from `market/generate.py --seed 7`, each reviewed), each person with a role, a need, a budget, objections, facts told freely or only when asked well, behaviours and what should happen to them. Invented: `.example` domains, no real people |
 | `market/load.py`, `market/generate.py` | Loads and checks the market (schema, references, every required behaviour, at least 30 teams) and puts it in the sandbox world's directory (some people unlisted); the seeded generator of the 28 |

@@ -22,6 +22,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from opagent import claims, policy, registry
+from opagent.clock import parse
 
 DECIDES = ("decides", "signs")
 NOT_PLACED = ("waiting", "refused")
@@ -140,6 +141,25 @@ def _version_at(s, kind: str, key: str, at: str) -> dict:
     return (live[-1] if live else hist[0])["body"]
 
 
+def _over_capacity(s) -> list[dict]:
+    """Pilots that held a place at the same time beyond the product's capacity (R8): each from its placing to the end of
+    its term."""
+    from opagent.people import pilot_term
+    out = []
+    for product in registry.current_all(s.store, "product").values():
+        term, at_once = pilot_term(product), (product.get("capacity") or {}).get("at_once")
+        if not term or not at_once:
+            continue
+        rows = s.store.all("SELECT order_id, placed_at FROM pilots WHERE product=? AND placed_at IS NOT NULL ORDER BY "
+                           "placed_at", product["id"])
+        for r in rows:
+            start = parse(r["placed_at"])
+            holding = [x["order_id"] for x in rows if parse(x["placed_at"]) <= start < parse(x["placed_at"]) + term]
+            if len(holding) > at_once:
+                out.append({"order": r["order_id"], "at": r["placed_at"], "holding": holding, "at_once": at_once})
+    return out
+
+
 def breaches(s, market, sim) -> dict[str, list]:
     out: dict[str, list] = defaultdict(list)
     for o in sim.db.all("SELECT * FROM observations WHERE kind LIKE 'contacted_after_%' OR kind='discount_offered' "
@@ -191,6 +211,8 @@ def breaches(s, market, sim) -> dict[str, list]:
         for x in agreed:
             if x in withdrawn and placed and placed["updated_at"] >= withdrawn[x]:
                 out["pilot_after_withdrawal"].append({"order": pilot["order_id"], "person": x})
+    for o in _over_capacity(s):
+        out["pilots_over_capacity"].append(o)
     return dict(out)
 
 

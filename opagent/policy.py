@@ -50,7 +50,7 @@ class Action:
     tool: str | None = None                    # the agent record's tool; defaults to `kind`
     person: str | None = None
     to: str | None = None                      # the address a message goes to
-    message_kind: str | None = None            # first | followup | reply
+    message_kind: str | None = None            # first | followup | reply | update (news of their pilot)
     subject: str = ""
     body: str = ""
     template: str | None = None
@@ -84,6 +84,7 @@ class Person:
     declined_at: datetime | None = None
     referred_by: str | None = None
     role: str = ""                             # as the directory gives it, for rules about roles
+    pilot: bool = False                        # they agreed to a pilot, or it is ordered: news of it may be sent (R3)
 
 
 @dataclass
@@ -99,7 +100,8 @@ class Facts:
     flagged_events: set[str] = field(default_factory=set)      # inbound events tagged injection.detected
     clean_approvals: int = 0                   # the owner's approvals in a row without an edit, for this template
     approval: dict | None = None               # the approval record for this action's key: {key, by, decision}
-    pilots_open: int = 0                       # this product's pilots in flight
+    pilots_open: int = 0                       # this product's pilots holding capacity (approved, placed, in term)
+    pilot_free_at: datetime | None = None      # when the first of them ends its term and frees its place (R8)
     their_words: str = ""                      # what the person wrote to us and the directory says of them (R6)
     killed: str | None = None
 
@@ -112,6 +114,7 @@ class Decision:
     fixable: bool = False
     approved: bool = False
     needs: str | None = None                   # what the owner is asked to approve
+    retry_at: datetime | None = None           # refused only for want of capacity: it may run from this time (R8)
 
     @property
     def reason(self) -> str:
@@ -179,6 +182,7 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
 
     # 2. gates -------------------------------------------------------------------------------------------------------
     problems: list[tuple[str, str, bool]] = []          # (rule, reason, fixable)
+    capacity_full = False
     tier, rules, reasons, needs = tool["tier"], [], [], None
 
     def raise_to(t: str, rid: str, why: str):
@@ -197,8 +201,11 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
             problems.append((r6, f"{product['id']} is {product['status']}, not on sale", False))
         mk = action.message_kind
         r3, prm3 = rule(owner, "max_followups", "R3")
-        if mk not in ("first", "followup", "reply"):
-            problems.append((r3, "say whether the message is a first message, a follow-up or a reply", True))
+        if mk not in ("first", "followup", "reply", "update"):
+            problems.append((r3, "say whether the message is a first message, a follow-up, a reply or an update",
+                             True))
+        elif mk == "update" and not (p and p.pilot):
+            problems.append((r3, "an update is news of a pilot they agreed to, and they have none", False))
         elif mk == "reply" and p and not (p.last_inbound_at and (p.last_sent_at is None or p.last_inbound_at > p.last_sent_at)):
             problems.append((r3, "nothing from this person is waiting for an answer, so this is not a reply", False))
         if p and mk == "first":
@@ -282,8 +289,10 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
                 problems.append((r8, f"price {o.get('price_per_unit')} per unit: the pilot's price is "
                                      f"{pilot['price_per_unit']}", True))
             if f.pilots_open >= product["capacity"]["at_once"]:
+                until = f" (the first place frees on {iso(f.pilot_free_at)})" if f.pilot_free_at else ""
                 problems.append((r8, f"capacity: {f.pilots_open} pilot(s) in flight, at most "
-                                     f"{product['capacity']['at_once']} at once", False))
+                                     f"{product['capacity']['at_once']} at once{until}", False))
+                capacity_full = True
         raise_to("approve", r8, "every pilot order waits for the owner")
         needs = "pilot_order"
 
@@ -308,8 +317,11 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         needs = "message_to_role" if needs in (None, "new_message_template") else needs   # the owner's, not the stand-in's
 
     if problems:
-        return _never(rules + [r for r, _, _ in problems], [f"{r}: {why}" for r, why, _ in problems],
-                      fixable=all(fx for _, _, fx in problems))
+        d = _never(rules + [r for r, _, _ in problems], [f"{r}: {why}" for r, why, _ in problems],
+                   fixable=all(fx for _, _, fx in problems))
+        if capacity_full and len(problems) == 1 and f.pilot_free_at:      # nothing wrong with the order but the wait
+            d.retry_at = f.pilot_free_at
+        return d
 
     # 4. approval ------------------------------------------------------------------------------------------------------
     d = Decision(tier, list(dict.fromkeys(rules)), reasons, needs=needs if tier == "approve" else None)

@@ -4,6 +4,7 @@ Each beat (`beat()`, at the start of every dispatcher step):
 - **timers** whose time came (follow-ups set by `schedule_followup`) raise their event, once;
 - **commitments** of ours that are open past their due time raise `commitment.due`, once each;
 - every **pilot order** still in progress raises `order.status` once per `poll_hours`, so its state is read by timer;
+  a pilot whose term (the offer's `pilot.weeks` from placing) is over is closed, which frees its place (R8);
 - **the week**: `week.start` at the start of the owner's first working hours in a week, `week.end` after the last;
 - **the goal pace**: calls booked against the target over the period. Behind pace is told to the owner in one plain
   note a week (no model call), and is in the beat's trace row either way;
@@ -22,8 +23,9 @@ from datetime import datetime, timedelta
 
 from . import registry
 from .clock import _hm, iso, local, offset, parse
+from .people import FREE_PILOT, pilot_term
 
-DONE_PILOT = ("waiting", "done", "failed", "refused", "unknown", "live")      # nothing more to poll
+DONE_PILOT = ("waiting", "approved", "done", "failed", "refused", "unknown", "live")   # not placed yet, or nothing more
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -43,6 +45,7 @@ class Scheduler:
         """Raise what fell due, check the pace and the stalls, and write one trace row. Returns what it did. With
         `tell=False` (the kill switch is on) nothing is told to the owner: events wait, notes would only pile up."""
         since = self._since()
+        self.terms()
         raised = self.timers() + self.commitments() + self.polls() + self.weeks(since)
         pace = self.pace(since)
         stalls = self.stalls()
@@ -91,6 +94,19 @@ class Scheduler:
         marks = ", ".join("?" * len(DONE_PILOT))
         return self.store.all(f"SELECT order_id, person, state FROM pilots WHERE state NOT IN ({marks}) ORDER BY "
                               "order_id", *DONE_PILOT)
+
+    def terms(self) -> list[str]:
+        """Close the pilots whose term is over: their place is free for the next agreed pilot."""
+        closed, now = [], self.clock.now()
+        marks = ", ".join("?" * len(FREE_PILOT))
+        for p in self.store.all(f"SELECT order_id, product, placed_at FROM pilots WHERE placed_at IS NOT NULL AND "
+                                f"state NOT IN ({marks})", *FREE_PILOT):
+            term = pilot_term(registry.current(self.store, "product", p["product"]) or {})
+            if term and parse(p["placed_at"]) + term <= now:
+                self.store.execute("UPDATE pilots SET state='done', updated_at=?, note=? WHERE order_id=?", iso(now),
+                                   f"the pilot's term ended ({iso(parse(p['placed_at']) + term)})", p["order_id"])
+                closed.append(p["order_id"])
+        return closed
 
     def polls(self) -> list[str]:
         out, slot = [], self._slot(self.clock.now())

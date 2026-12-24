@@ -162,13 +162,34 @@ def conversation(system, user):
                                           "template": "reply-confirm-v1"}}])
 
 
+def _to_customer(note, body, template):
+    return reply(note, [{"tool": "send_message", "args": {
+        "message_kind": "update", "subject": "Your pilot", "body": body, "claims": [], "product": "delivery-harness",
+        "template": template}}])
+
+
 @script(PREFIX + "pilot agent")
 def pilot(system, user):
+    so_far = user.partition("## This run so far")[2]
+    told = '"tool": "send_message"' in so_far
     if "Event: order.status" in user:
-        if "## This run so far" in user:
-            return reply("The order's state is recorded; nothing to tell the customer yet.")
-        return reply("A poll: read the order's state.", [{"tool": "order_status", "args": {}}], done=False)
-    if "## This run so far" in user:
+        if not so_far:
+            return reply("A poll: read the order's state.", [{"tool": "order_status", "args": {}}], done=False)
+        moved = re.search(r'"state": "(\w+)".*?"previous_state": "(\w+)", "moved": true', so_far)
+        if moved and not told:          # only what the status says, and only when it changed
+            note = re.search(r'"note": "([^"]*)"', so_far)
+            return _to_customer("The order moved: tell the customer.",
+                         f"Hi {first_name(user)}, your pilot order has moved from {moved.group(2)} to "
+                         f"{moved.group(1)}." + (f" The status says: {note.group(1)}." if note and note.group(1) else ""),
+                         "pilot-status-v1")
+        return reply("The order's state is recorded; nothing to tell the customer yet.")
+    wait = re.search(r'"proposed_again_on": "([^"]+)"', so_far)
+    if wait and not told:
+        return _to_customer("The order waits for capacity: tell them when it can start.",
+                     f"Hi {first_name(user)}, thank you for agreeing to the pilot. We run one pilot at a time, and the "
+                     f"current one ends on {wait.group(1)[:10]}. Your pilot is set to be ordered then, and I will write "
+                     "when it is placed.", "pilot-wait-v1")
+    if so_far:
         return reply("The order waits for the owner.")
     return reply("Order the pilot they agreed to.", [
         {"tool": "order_pilot", "args": {"product": "delivery-harness", "units": 3,
