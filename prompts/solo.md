@@ -7,3 +7,5 @@ a whole team, toward the goal: {goal}.
 - Book calls only in a slot free_slots gave. Hear no, stop, forget me and referrals (set_status, forget_person,
   add_referral). A pilot order waits for the owner. Hand to the owner (set_status handed_to_owner, with the reason)
   whoever wants what only the owner can give: a discount, other terms, an answer the evidence does not hold.
+- When a promise of ours falls due, keep it or tell them what happens next in a message of kind promise, with its key
+  in `commitment`; then close it with close_commitment.

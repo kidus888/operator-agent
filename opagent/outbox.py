@@ -250,6 +250,10 @@ class Outbox:
                                              direction="out", title=p["subject"], body=p["body"], to_addr=p["to"],
                                              at=now)
             self.view(person, changes.get("stage"), f"{p['message_kind']} message sent")
+            if p["message_kind"] == "promise" and p.get("commitment"):     # the message keeps it: closed by its sending
+                self.store.execute("UPDATE commitments SET status='done', closed_by='outbox', closed_at=?, note=? "
+                                   "WHERE key=? AND status='open'", now, f"kept by message {row['key']}",
+                                   p["commitment"])
             return self.store.one("SELECT * FROM messages WHERE seq=?", seq)
         if row["kind"] == "book_call":
             r = self.people.get(person)

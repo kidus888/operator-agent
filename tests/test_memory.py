@@ -166,6 +166,19 @@ def test_each_message_yields_its_commitments_once(mem):
     assert (c["by"], c["source_id"], c["extracted_by"], c["due_at"]) == ("us", "m-2", "heuristic", "2027-01-01T13:00:00Z")
 
 
+def test_a_promise_said_back_in_quotes_is_not_a_new_promise(mem):
+    # eval E-compaction-commitment (2026-12-24): each message keeping a promise quoted it, was read as promising it
+    # again, and fell due at once
+    seq = mem.record_message(event_id="m-9", subject="p-dana", thread="t1", direction="out",
+                             body='I said I would come back to you about this: "I\'ll send the security write-up by '
+                                  'Friday." The developer has it and sends it to you directly.\n> I will call you Monday')
+    assert run(mem.extract(mem.store.one("SELECT * FROM messages WHERE seq=?", seq))) == []
+    seq = mem.record_message(event_id="m-10", subject="p-dana", thread="t1", direction="out",
+                             body='About "the write-up": I\'ll send it by Friday.')
+    [c] = run(mem.extract(mem.store.one("SELECT * FROM messages WHERE seq=?", seq)))   # a new promise, outside quotes
+    assert c["source_id"] == "m-10"
+
+
 def test_the_model_reads_commitments_and_patterns_stand_in_when_it_cannot(mem, fake_models):
     seq = mem.record_message(event_id="m-3", subject="p-dana", thread="t1", direction="in",
                              body="Sounds good. I will get our CTO's sign-off by Thursday.")

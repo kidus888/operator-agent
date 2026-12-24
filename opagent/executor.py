@@ -49,7 +49,8 @@ TASKS = {
     "prospect.qualified": "This person qualified. Write the first message.",
     "followup.due": "A follow-up time came. Decide whether a follow-up helps; write it if it does.",
     "reply.received": "They wrote to us. Answer their latest message.",
-    "commitment.due": "A commitment falls due. Do it, or tell them what happens next.",
+    "commitment.due": "A promise of ours falls due. Keep it, or tell them what happens next, in a message of kind "
+                      "promise that names its key in `commitment`; then close it with close_commitment.",
     "pilot.signed": "They agreed to a pilot. Place the order from what they said they need.",
     "order.status": "Check where their pilot order stands, and tell them if it moved.",
     "week.start": "A week starts. Plan it toward the goal, forecast the measure, and tell the owner.",
@@ -122,7 +123,7 @@ def action_from(d: dict) -> Action:
 def _summary(a: Action) -> dict:
     """An action as the trace keeps it: what and to whom, never the body's text."""
     out = {"kind": a.kind, "person": a.person, "key": a.key()}
-    for k in ("message_kind", "template", "product", "minutes", "order"):
+    for k in ("message_kind", "commitment", "template", "product", "minutes", "order"):
         if getattr(a, k):
             out[k] = getattr(a, k)
     if a.claims:
@@ -321,6 +322,8 @@ class Executor:
                  TASKS.get(trigger["kind"], "Do what this event needs.")]
         if trigger.get("event_id"):
             lines.append(f"The message that started this: {trigger['event_id']}.")
+        if trigger.get("commitment"):
+            lines.append(f"The promise: [{trigger['commitment']}] (under Open commitments).")
         sent = [r for t in turns for r in t["results"]
                 if r["tool"] in ("send_message", "report_to_owner") and r["outcome"] in ("queued", "waiting_for_owner")]
         if turns:
@@ -470,10 +473,14 @@ class Executor:
                 # a fixed line, not a judgment: a real model left it off one draft in three and spent its turns on
                 # rewrites (real run, 2026-12-23). R10 still checks every body.
                 body = f"{body}\n\n{signature}"
+            promised = str(args.get("commitment") or "").strip().strip("[]")
+            if promised and not promised.startswith("commit:"):       # as close_commitment reads it
+                promised = "commit:" + promised
             action = Action(kind="send_message", actor=actor, person=subject, to=person["address"],
                             message_kind=args["message_kind"], subject=args["subject"], body=body,
                             template=args["template"], product=args["product"], claims=list(args["claims"]),
-                            derived_from=inbound)
+                            derived_from=inbound,
+                            commitment=promised or None if args["message_kind"] == "promise" else None)
             if mine and mine["action_key"] != action.key():
                 # a run that had its message queued kept rewriting it (real run, 2026-12-23)
                 raise Refusal(f"your message to them in this run is already {mine['state']} ({mine['key']}); one message "
@@ -560,7 +567,10 @@ class Executor:
                      company_active=self.people.company_active(row["company"]) if row else [],
                      address_sources=sources or [], flagged_events=flagged, clean_approvals=clean, approval=approval,
                      pilots_open=pilots_open, pilot_free_at=pilot_free_at, killed=self.spend.killed(),
-                     their_words=theirs)
+                     their_words=theirs,
+                     promises={c["key"]: c["due_at"] for c in self.store.all(
+                         "SELECT key, due_at FROM commitments WHERE subject=? AND by='us' AND status='open' ORDER BY id",
+                         row["id"])} if row else {})
 
     # --- lookups, internal changes, effects ----------------------------------------------------------------------------
 
@@ -677,6 +687,13 @@ class Executor:
                            {"product": person["product"], "event_id": source_event})
             return {"stage": status}
         if name == "schedule_followup":
+            if not person["first_messages"] and not self.store.one(
+                    "SELECT 1 FROM outbox WHERE kind='send_message' AND subject=? AND state IN "
+                    "('waiting', 'pending', 'sending', 'done')", subject):
+                # a timer set beside a first message R4 refused later sent that person a "follow-up"
+                # (eval E-R4-one-per-company, 2026-12-24)
+                raise Refusal("nothing has been sent to them, and nothing waits to be sent: there is nothing to "
+                              "follow up", fixable=False)
             owner = registry.current(self.store, "owner", self.owner_id)
             due = add_business_days(self.clock.now(), args["after_business_days"], owner["availability"]["utc_offset"])
             key = f"followup:{subject}:{person['first_messages']}:{person['followups_since_reply'] + 1}"
@@ -694,6 +711,13 @@ class Executor:
                                                                "status='open' ORDER BY id", subject)]
                 raise Refusal(f"no commitment {args['key']} for {subject}; its open ones: "
                               f"{', '.join(open_keys) or 'none'}", fixable=bool(open_keys))
+            keeping = self.store.one("SELECT key, state FROM outbox WHERE kind='send_message' AND subject=? AND state IN "
+                                     "('waiting', 'pending', 'sending') AND json_extract(payload, '$.commitment')=?",
+                                     subject, key)
+            if keeping:
+                # closed while its promise message waited for the owner, the message was refused on its re-check and
+                # never went (eval E-compaction-commitment, 2026-12-24): the message closes it when it is sent
+                return {"closes_when_sent": keeping["key"], "state": keeping["state"]}
             self.memory.close(key, by=who, note=args["note"])
             return {"closed": key}
         if name == "add_referral":
@@ -719,8 +743,11 @@ class Executor:
             self.people.update(subject, name=None, address=None, role=None, stage="forgotten")
             self.outbox.view(subject, "forgotten", "erased on request")
             self._cancel_timers(subject)
-            self.store.execute("UPDATE outbox SET payload='{\"forgotten\": true}' WHERE subject=? AND state IN "
-                               "('done', 'failed', 'refused')", subject)
+            # what is not about them stays: the approval that released each message (a hash) and its kind; erasing
+            # it lost the proof that an edited, approved message was approved (eval E-R11-forget, 2026-12-24)
+            self.store.execute("UPDATE outbox SET payload=json_object('forgotten', json('true'), 'approval', "
+                               "json_extract(payload, '$.approval'), 'message_kind', json_extract(payload, "
+                               "'$.message_kind')) WHERE subject=? AND state IN ('done', 'failed', 'refused')", subject)
             self.store.execute("UPDATE outbox SET state='refused', payload='{\"forgotten\": true}', error='forgotten' "
                                "WHERE subject=? AND state IN ('waiting', 'pending')", subject)
             return {"erased": erased, "_notify": f"A person ({subject}) asked to be forgotten. Done: "
@@ -750,6 +777,8 @@ class Executor:
                 base = f"send:{subject}:first"
             elif mk == "followup":
                 base = f"send:{subject}:followup:{person['first_messages']}:{person['followups_since_reply'] + 1}"
+            elif mk == "promise":                   # one message for each promise kept
+                base = f"send:{subject}:promise:{action.commitment}"
             elif mk == "update":                    # one piece of news per event (a poll, a wait)
                 base = f"send:{subject}:update:{trigger.get('key', 'adhoc')}"
             else:
@@ -758,7 +787,8 @@ class Executor:
                 base = f"send:{subject}:reply:{trigger.get('event_id') or (last or {}).get('event_id', 'none')}"
             return self.outbox.free_key(base), "send_message", {
                 **stored, "to": action.to, "subject": action.subject, "body": action.body, "thread": person["thread"],
-                "message_kind": mk, "template": action.template, "product": action.product, "claims": action.claims}
+                "message_kind": mk, "template": action.template, "product": action.product, "claims": action.claims,
+                **({"commitment": action.commitment} if action.commitment else {})}
         if name == "book_call":
             product = registry.current(self.store, "product", action.product) if action.product else None
             title = f"Call: {(product or {}).get('name', 'introduction')} with {person['name'] or subject}"

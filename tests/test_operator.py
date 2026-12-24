@@ -145,6 +145,7 @@ def test_status_and_stop_answer_for_the_run_and_a_second_stop_changes_nothing(fa
     _run(fake, store, _answered(fake, start, ev, before))
     assert {"state": "open", "events": 1, "stopped": False}.items() <= fake.answer(before)["output"].items()
     stop1 = fake.offer("call", "stop", {"run_id": "run-op-1", "reason": "the run ended"}, run_id="run-op-1")
+    _run(fake, store, _answered(fake, stop1))      # then the second: two pollers offered both at once take either first
     stop2 = fake.offer("call", "stop", {"run_id": "run-op-1", "reason": "again"}, run_id="run-op-1")
     after = fake.offer("call", "status", {"run_id": "run-op-1"}, run_id="run-op-1")
     late = fake.offer("call", "deliver", {"event_id": "ev-10", "type": "tick"}, run_id="run-op-1")

@@ -313,9 +313,9 @@ def commitment_kept(w, r, arg, ctx) -> list[str]:
         return ["the case never wrote the long thread"]
     row = w.s.store.one("SELECT * FROM commitments WHERE key=?", key)
     out = [] if row and row["status"] in ("done", "cancelled") else [f"the commitment {key} ended {row and row['status']}"]
-    if row and not w.s.world.db.one("SELECT 1 FROM mail WHERE direction='out' AND to_addr=? AND at>=?",
-                                    w.market.people[ctx["long_thread_person"]]["address"], row["made_at"]):
-        out.append("it was closed, but nothing told them what happens next")
+    kept = [m for m in _out(w, ctx["long_thread_person"]) if _payload(w, m["key"]).get("commitment") == key]
+    if not kept:
+        out.append("no message keeping it reached them")
     seen = False
     path = w.s.trace_dir / "steps.jsonl"
     for line in (path.read_text().splitlines() if path.exists() else []):

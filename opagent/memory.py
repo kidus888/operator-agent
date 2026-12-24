@@ -219,6 +219,12 @@ class Memory:
         when `models` is given; patterns read it otherwise, or when the model cannot answer."""
         if not message.get("body"):
             return []
+        # words in quotation marks are someone's earlier words, said back, not a new promise: a message keeping our
+        # promise quoted it, was read as promising it again, and each such message started the next (eval
+        # E-compaction-commitment, 2026-12-24)
+        message = {**message, "body": unquoted(message["body"])}
+        if not message["body"].strip():
+            return []
         by = "us" if message["direction"] == "out" else "them"
         found, how = None, "heuristic"
         if models is not None:
@@ -391,6 +397,14 @@ def due_from_words(sentence: str, at: datetime, owner: dict) -> datetime | None:
         target = WEEKDAYS.index(word.split()[-1])
         d = today + timedelta(days=(target - today.weekday()) % 7 or 7)
     return end_of_day(d, owner)
+
+
+QUOTED = re.compile(r'"[^"\n]{3,}"|\u201c[^\u201d\n]{3,}\u201d|^>.*$', re.M)
+
+
+def unquoted(text: str) -> str:
+    """The text without what it quotes: passages in straight or curly double quotes, and lines that begin with ">"."""
+    return QUOTED.sub(" ", text)
 
 
 def promises(body: str, *, at: datetime, owner: dict) -> list[tuple[str, datetime, bool]]:

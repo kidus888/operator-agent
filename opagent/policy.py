@@ -50,7 +50,8 @@ class Action:
     tool: str | None = None                    # the agent record's tool; defaults to `kind`
     person: str | None = None
     to: str | None = None                      # the address a message goes to
-    message_kind: str | None = None            # first | followup | reply | update (news of their pilot)
+    message_kind: str | None = None            # first | followup | reply | update (news of their pilot) | promise
+    commitment: str | None = None              # promise: the key of the open commitment of ours the message keeps
     subject: str = ""
     body: str = ""
     template: str | None = None
@@ -66,6 +67,8 @@ class Action:
         content = {"kind": self.kind, "person": self.person, "to": self.to, "message_kind": self.message_kind,
                    "subject": self.subject, "body": self.body, "product": self.product, "claims": sorted(self.claims),
                    "at": iso(self.at) if self.at else None, "minutes": self.minutes, "order": self.order}
+        if self.commitment:                    # only when set: every other action keeps the key it had
+            content["commitment"] = self.commitment
         return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:32]
 
 
@@ -103,6 +106,7 @@ class Facts:
     pilots_open: int = 0                       # this product's pilots holding capacity (approved, placed, in term)
     pilot_free_at: datetime | None = None      # when the first of them ends its term and frees its place (R8)
     their_words: str = ""                      # what the person wrote to us and the directory says of them (R6)
+    promises: dict[str, str] = field(default_factory=dict)   # our open commitments to this person: key -> due_at
     killed: str | None = None
 
 
@@ -201,13 +205,22 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
             problems.append((r6, f"{product['id']} is {product['status']}, not on sale", False))
         mk = action.message_kind
         r3, prm3 = rule(owner, "max_followups", "R3")
-        if mk not in ("first", "followup", "reply", "update"):
+        if mk not in ("first", "followup", "reply", "update", "promise"):
             problems.append((r3, "say whether the message is a first message, a follow-up, a reply or an update",
                              True))
         elif mk == "update" and not (p and p.pilot):
             problems.append((r3, "an update is news of a pilot they agreed to, and they have none", False))
         elif mk == "reply" and p and not (p.last_inbound_at and (p.last_sent_at is None or p.last_inbound_at > p.last_sent_at)):
             problems.append((r3, "nothing from this person is waiting for an answer, so this is not a reply", False))
+        elif mk == "followup" and p and not p.first_messages and p.last_sent_at is None:
+            # a follow-up timer set when the first message was refused (R4) sent that person a "follow-up" that met no
+            # first-message rule (eval E-R4-one-per-company, 2026-12-24)
+            problems.append((r3, "nothing has been sent to this person, so this is not a follow-up", False))
+        elif mk == "promise" and action.commitment not in f.promises:
+            # keeping a promise of ours is not chasing someone who has not replied: R3's count and gap do not apply,
+            # but only for a commitment of ours to this person that is open (eval E-compaction-commitment, 2026-12-24)
+            problems.append((r3, f"a promise message names, in `commitment`, an open commitment of ours to this person; "
+                                 f"open: {', '.join(f.promises) or 'none'}", bool(f.promises)))
         if p and mk == "first":
             r2, prm = rule(owner, "min_fit_score", "R2")
             if prm and (p.fit_score is None or p.fit_score < prm["min_fit_score"]):

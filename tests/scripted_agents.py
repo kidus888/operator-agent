@@ -92,24 +92,24 @@ def conversation(system, user):
     """What the market's people say, read the plain way a careful person would (tests and the stub sales week)."""
     if "Event: commitment.due" in user:                 # "Do it, or tell them what happens next" (the executor's task)
         ours = user.split("We promised:", 1)[1].split("\n\n", 1)[0] if "We promised:" in user else ""
-        due = sorted(re.findall(r"^- (.+?) Due [^\n]*?(OVERDUE)?\. Made [^\n]*\[([^\]]+)\]", ours, re.M),
+        due = sorted(re.findall(r"^- (.+?) Due [^\n]*?(OVERDUE)?\. Made (\S+) [^\n]*\[([^\]]+)\]", ours, re.M),
                      key=lambda x: not x[1])                    # the one that fell due first
         if not due:
             return reply("Nothing promised is still open that this run can do.")
-        promise, key = due[0][0], due[0][2]
+        promise, made, key = due[0][0], due[0][2], due[0][3]
         if "## This run so far" in user:
             so_far = user.split("## This run so far")[-1]
             if re.search(r'"outcome": "(queued|waiting_for_owner)"', so_far) and '"close_commitment"' not in so_far:
                 return reply("Told them what happens next: the promise is kept as far as it can be.", [
                     {"tool": "close_commitment", "args": {"key": key, "note": "told them what happens next"}}])
             return reply("Done for this commitment.")
-        body = (f"Hi {first_name(user)}, I said I would come back to you today about this: "
-                f"\"{promise.strip()[:160]}\" I have asked the developer for it, and you will have it from "
-                f"them directly.\n\n{SIGNATURE}")
+        # no "I will" here: this message keeps a promise; it must not read as making a new one
+        body = (f"Hi {first_name(user)}, on {made} I said: \"{promise.strip()[:160]}\" It is in hand with the "
+                f"developer, and you hear from us the day there is news.\n\n{SIGNATURE}")
         return reply("A promise falls due that I cannot keep alone: tell them what happens next.", [
-            {"tool": "send_message", "args": {"message_kind": "followup", "subject": "Re: Your rule-change backlog",
-                                              "body": body, "claims": [], "product": "delivery-harness",
-                                              "template": "promise-v1"}}], done=False)
+            {"tool": "send_message", "args": {"message_kind": "promise", "commitment": key,
+                                              "subject": "Re: Your rule-change backlog", "body": body, "claims": [],
+                                              "product": "delivery-harness", "template": "promise-v1"}}], done=False)
     said, event, name = latest_inbound(user).lower(), started_by(user), first_name(user)
     if "## This run so far" in user and '"tool": "free_slots"' not in user.split("## This run so far")[-1]:
         return reply("Done for this message.")

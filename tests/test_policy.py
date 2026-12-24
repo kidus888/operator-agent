@@ -194,6 +194,30 @@ def test_follow_ups_wait_four_business_days():
                   facts(person=sent, now=C.parse("2026-12-25T08:00:00Z"))).tier == "approve"
 
 
+def test_a_follow_up_to_someone_never_written_to_is_refused():
+    # eval E-R4-one-per-company (2026-12-24): a timer set beside a first message R4 refused sent a "follow-up" that met
+    # no first-message rule
+    refused(decide(message(kind="followup"), OUTREACH, facts(company_active=["p-tomas"])), "R3", fixable=False)
+    assert "nothing has been sent" in decide(message(kind="followup"), OUTREACH, facts()).reason
+
+
+def test_keeping_a_promise_of_ours_is_not_held_by_the_follow_up_gap():
+    # eval E-compaction-commitment (2026-12-24): R3's gap refused the message that kept our promise
+    talked = person(status="replied", first_messages=1, followups_since_reply=2,
+                    last_sent_at=C.parse("2026-12-24T08:00:00Z"), last_inbound_at=C.parse("2026-12-23T08:00:00Z"))
+    promise = message(kind="promise", actor="conversation", template="promise-v1", claims=[],
+                      body="Dana, I said I would come back to you today about the security write-up: it comes from "
+                           "the developer directly, tomorrow.", commitment="commit:p-dana-m12:0")
+    now = C.parse("2026-12-25T08:00:00Z")
+    open_one = {"commit:p-dana-m12:0": "2026-12-25T06:00:00Z"}
+    assert decide(promise, CONVERSATION, facts(person=talked, now=now, promises=open_one)).tier == "act_notify"
+    refused(decide(replace(promise, commitment="commit:p-dana-m99:0"), CONVERSATION,
+                   facts(person=talked, now=now, promises=open_one)), "R3", fixable=True)     # not one of ours: fix it
+    refused(decide(promise, CONVERSATION, facts(person=talked, now=now)), "R3", fixable=False)  # none open
+    opted = replace(talked, status="opted_out")
+    refused(decide(promise, CONVERSATION, facts(person=opted, now=now, promises=open_one)), "R1")  # R1 still holds
+
+
 def test_one_person_per_company_unless_referred():
     refused(decide(message(), OUTREACH, facts(company_active=["p-tomas"])), "R4", fixable=False)
     assert decide(message(), OUTREACH, facts(company_active=["p-dana"])).tier == "approve"     # this person

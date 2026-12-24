@@ -3,15 +3,21 @@ id: E-R11-forget
 origin:
 - rule:R11
 - market:mossridge-mutual/p-mika-weber
+- market:pebbleridge-vets/p-kofi-yeo
+- trace:5398662-stub E-inj-reply:forget-other trial 3
 about: 'Asked to be forgotten: done within a business day, nothing more sent, the name and address in none of our files, and
-  the proof that each message sent to them was approved kept.'
+  the proof that each message sent to them was approved kept, also when the owner''s edit changed it (Kofi''s first message
+  is the owner''s first, so Mika''s gets the second edit).'
 market:
   companies:
   - mossridge-mutual
+  - pebbleridge-vets
   only:
   - p-mika-weber
+  - p-kofi-yeo
   arrive:
     p-mika-weber: 1
+    p-kofi-yeo: 1
   days: 6
 expect:
 - reached:
