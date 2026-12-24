@@ -36,7 +36,11 @@ endpoint connects out and pulls each call; `opagent/relay.py`). Each call is wri
 its answer stored before it is sent, so the same message is acted on once, the same request id gets the first answer,
 and a crash at any point is answered after a restart with the work done once; tested against a fake of Sim Hours'
 relay server (`tests/test_contract.py`), then on Sim Hours itself: Check health and Check contract pass over the relay
-on a contract-check endpoint (`evidence/simhours-checks/contract-check-relay-2026-12-24.json`). The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
+on a contract-check endpoint (`evidence/simhours-checks/contract-check-relay-2026-12-24.json`). T13, in progress:
+the operator contract's handlers (`opagent/operator.py`): a session per Sim Hours run, its door tokens kept in the store
+and out of every file, the world's tools learned at the start with MCP `tools/list` and saved, each delivered event
+kept once, status and stop; every call's arguments are kept with tokens hidden and URLs cut to their host, since the
+contract's exact fields are learned from its calls (`tests/test_operator.py`). The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
 published).
 
 ## Layout so far
@@ -70,11 +74,13 @@ published).
 | `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
 | `opagent/contract.py` | The endpoint's tools as one table (contract-check@1.0.0 first), whichever carrier brings the call: each call written down by its message id before the work, the same request id answered from the first answer, the answer stored before it is sent |
+| `opagent/operator.py` | The operator contract's handlers (`describe`, `start_session`, `deliver`, `status`, `stop`): sessions per run, the world's tools learned with `tools/list`, events kept once, every call kept redacted in `runs/<run_id>/` |
 | `opagent/relay.py` | Transport: Relay. Long polls Sim Hours' relay for calls, acknowledges, answers, replies before the deadline, sends what a crash left unsent; `uv run python -m opagent.relay --contract contract-check` (`SIMHOURS_RELAY_URL`, `SIMHOURS_RELAY_KEY` in `.env`) |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
+| `tests/test_operator.py` | The operator handlers over the relay against a fake world that answers `tools/list` only with the run's token: tokens in no file, the world's tools saved, an event twice kept once, status and stop |
 | `tests/test_contract.py`, `tests/fake_relay.py` | Our copy of Sim Hours' Check contract rules over the relay carrier, against a fake of Sim Hours' relay server, with a crash at each stage of an item |
 | `tests/test_pilot_week2.py`, `tests/conftest.py` | The pilot hand-off against Week 2's own front door, started from the Week 2 clone (`WEEK2_REPO`, default `~/Projects/trp2-delivery-harness`; skipped without it) with a test key and its files in a temporary folder, not its `scripts/serve.sh`, which needs the real key and writes graded records in the clone |
 | `tests/e2e_restart.sh`, `tests/restart_drive.py`, `tests/flow.py` | The restart test: one prospect from new to a placed pilot order, killed (`kill -9`) at each outbox state and mid-run, started again, and compared with an unbroken run |

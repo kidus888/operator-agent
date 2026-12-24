@@ -1,7 +1,7 @@
 """The state store: one SQLite file in WAL mode, changed only inside transactions.
 
 Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table; T4: spend;
-T7: memory; T8: people, outbox, runs and events; T13a: endpoint calls); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
+T7: memory; T8: people, outbox, runs and events; T13a: endpoint calls; T13: operator sessions); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
 state change and the action it implies are written together or not at all (the outbox, T9, depends on it).
 
 Durability: WAL with synchronous=FULL, so a committed transaction survives the process being killed (`kill -9`) and
@@ -293,6 +293,39 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         CREATE INDEX endpoint_calls_idem ON endpoint_calls (contract, idem_key);
         CREATE INDEX endpoint_calls_state ON endpoint_calls (state);
+    """),
+    (7, "T13: operator sessions and the events delivered to them", """
+        -- One row per Sim Hours run of the operator contract. `world` is the world block as start_session sent it
+        -- (its MCP URL and door tokens): kept here for the run's calls, never written to a log or a trace.
+        CREATE TABLE sessions (
+            run_id           TEXT PRIMARY KEY,
+            contract         TEXT NOT NULL,
+            folder           TEXT NOT NULL,
+            world            TEXT NOT NULL,
+            brief            TEXT,
+            goal             TEXT,
+            virtual_now      TEXT,
+            state            TEXT NOT NULL CHECK (state IN ('open', 'stopped')),
+            world_tools      INTEGER,
+            discovery_error  TEXT,
+            started_at       REAL NOT NULL,
+            stopped_at       REAL,
+            stop_reason      TEXT
+        );
+        -- Every event Sim Hours delivered, once per event key within its run, in the order received; the agents take
+        -- them from here (`state`).
+        CREATE TABLE session_events (
+            id           INTEGER PRIMARY KEY,
+            run_id       TEXT NOT NULL,
+            event_key    TEXT NOT NULL,
+            type         TEXT,
+            virtual_now  TEXT,
+            payload      TEXT NOT NULL,
+            message_id   TEXT NOT NULL,
+            state        TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'taken', 'ignored')),
+            received_at  REAL NOT NULL,
+            UNIQUE (run_id, event_key)
+        );
     """),
 ]
 

@@ -54,6 +54,7 @@ class Handler:
     input_schema: dict
     fn: Callable[[Call, "Contract"], Awaitable[dict]]
     idempotent_on: str | None = None   # an argument: the same value again gets the first answer
+    key: Callable[[Call], str | None] | None = None   # or a key made from the call (the operator's event ids)
     output_schema: dict | None = None  # what we promise to answer (checked in tests/test_contract.py)
 
 
@@ -65,6 +66,7 @@ class Contract:
     store: Any
     health_tool: str = "describe"
     margin_s: float = 1.5              # a handler's answer is due this long before the call's deadline
+    background: set = field(default_factory=set)     # work a handler started after answering (asyncio tasks)
     _inflight: dict[str, asyncio.Future] = field(default_factory=dict)
 
     def handler(self, tool: str) -> Handler | None:
@@ -129,14 +131,15 @@ class Contract:
         else:
             try:
                 jsonschema.validate(args, h.input_schema)
-                if h.idempotent_on:
-                    idem = f"{h.name}:{json.dumps(args.get(h.idempotent_on), sort_keys=True)}"
+                call = Call(row["message_id"], h.name, args, row["run_id"], row["deadline_ms"])
+                value = h.key(call) if h.key else args.get(h.idempotent_on) if h.idempotent_on else None
+                if value is not None:
+                    idem = f"{h.name}:{json.dumps(value, sort_keys=True)}"
                     first = self.store.one(
                         "SELECT answer FROM endpoint_calls WHERE contract=? AND idem_key=? AND answer IS NOT NULL "
                         "ORDER BY answered_at LIMIT 1", row["contract"], idem)
                     if first:
                         return self._store(row["message_id"], json.loads(first["answer"]), idem)
-                call = Call(row["message_id"], h.name, args, row["run_id"], row["deadline_ms"])
                 out = {"output": await asyncio.wait_for(h.fn(call, self), self._time_left(row["deadline_ms"]))}
             except jsonschema.ValidationError as e:
                 out = _error("invalid", e.message)
@@ -209,4 +212,9 @@ def contract_check(store) -> Contract:
     ], store)
 
 
-CONTRACTS = {"contract-check": contract_check}
+def _operator(store) -> Contract:
+    from .operator import operator_contract
+    return operator_contract(store)
+
+
+CONTRACTS = {"contract-check": contract_check, "operator": _operator}

@@ -57,6 +57,8 @@ class Relay:
             await asyncio.gather(*polls)
             if self.tasks:
                 await asyncio.wait(self.tasks, timeout=60)
+            if self.contract.background:                     # e.g. the world's tools, asked for after start_session
+                await asyncio.wait(set(self.contract.background), timeout=30)
         finally:
             await self._outq.put(None)
             await sender
@@ -189,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     store = Store(Path(a.state) if a.state else work_dir() / "relay" / f"{a.contract}.db")
     store.migrate()
+    for f in store.path.parent.glob(store.path.name + "*"):   # it keeps the runs' door tokens: the owner's eyes only
+        os.chmod(f, 0o600)
     log_path = store.path.parent / f"{a.contract}.log"
 
     def log(line: str) -> None:
