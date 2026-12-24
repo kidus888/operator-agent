@@ -1,0 +1,177 @@
+{
+  "what": "T13a: Sim Hours' Check health and Check contract on our relay carrier (opagent/relay.py, opagent/contract.py)",
+  "endpoint": {
+    "name": "operator-relay-check",
+    "contract": "contract-check@1.0.0",
+    "transport": "relay"
+  },
+  "check_health": {
+    "at": "2026-12-24T09:45:52.578710+00:00",
+    "code": null,
+    "http_status": null,
+    "latency_ms": 1242,
+    "ok": true
+  },
+  "check_contract": {
+    "checked_at": "2026-12-24T09:46:00.553423+00:00",
+    "contract": "contract-check@1.0.0",
+    "passed": true,
+    "results": [
+      {
+        "code": null,
+        "ok": true,
+        "rule": "health",
+        "tool": "describe"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "answers",
+        "tool": "start"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "answers",
+        "tool": "describe"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "answers",
+        "tool": "echo"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "answers",
+        "tool": "change"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "idempotent",
+        "tool": "start"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "idempotent",
+        "tool": "echo"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "idempotent",
+        "tool": "change"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "duplicate_message",
+        "tool": "echo"
+      },
+      {
+        "code": null,
+        "ok": true,
+        "rule": "change",
+        "tool": "change"
+      }
+    ]
+  },
+  "our_side": {
+    "note": "endpoint_calls as our store kept them (no arguments or answers: they are cleared once answered). Each item delivered once; Sim Hours' relay answers a repeated message from its own record, so our own duplicate handling is shown by tests/test_contract.py, not here.",
+    "calls": [
+      {
+        "message_id": "msg_giq11KCNx2upYyRHw9d6nZ4w",
+        "kind": "health",
+        "tool": "describe",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 1028.0
+      },
+      {
+        "message_id": "msg__R1BsYHCHYi1f41oQk_i0Fiq",
+        "kind": "health",
+        "tool": "describe",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 400.0
+      },
+      {
+        "message_id": "msg_ErVBVlM9wg-asdjyiTyTmQQQ",
+        "kind": "call",
+        "tool": "start",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 418.0
+      },
+      {
+        "message_id": "msg_Et6U8stN4b8tU687x9BtCvhP",
+        "kind": "health",
+        "tool": "describe",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 432.0
+      },
+      {
+        "message_id": "msg_sCkhVuqlfkA7zfNiJZvDMjNH",
+        "kind": "call",
+        "tool": "echo",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 485.0
+      },
+      {
+        "message_id": "msg_t9cqCU1shxZm7cPOBES4OyQr",
+        "kind": "call",
+        "tool": "change",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 521.0
+      },
+      {
+        "message_id": "msg_C6sMQdBiKij-lZfnghKdLC4O",
+        "kind": "call",
+        "tool": "start",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 454.0
+      },
+      {
+        "message_id": "msg_szEmvgB7fkz1XTKm7elrRhae",
+        "kind": "call",
+        "tool": "echo",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 486.0
+      },
+      {
+        "message_id": "msg_fwLqEObQQiDyNsep5-vS80yM",
+        "kind": "call",
+        "tool": "change",
+        "state": "replied",
+        "reply_status": "accepted",
+        "deliveries": 1,
+        "args_cleared": 1,
+        "ms_received_to_replied": 437.0
+      }
+    ]
+  }
+}

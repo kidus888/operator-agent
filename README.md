@@ -30,8 +30,14 @@ work in a temporary folder) once, through a crash of ours between sending and re
 restart of the front door, and its status is read by timer (`tests/test_pilot_week2.py`). A pilot holds the product's
 one place from the owner's approval to the end of its two-week term; a yes that finds the place taken waits for it, and
 the customer is told when it can start; a status that moved reaches the customer as a message the owner approves, and
-one that did not move sends nothing (`tests/test_pilot.py`). The plan, the brief and notes on Sim Hours are kept
-privately in `docs/` (not published).
+one that did not move sends nothing (`tests/test_pilot.py`); and T13a, the endpoint's carrier: Sim Hours' calls as
+one table of handlers (`opagent/contract.py`, first Sim Hours' contract-check self-test), carried over the relay (the
+endpoint connects out and pulls each call; `opagent/relay.py`). Each call is written down before it is acknowledged and
+its answer stored before it is sent, so the same message is acted on once, the same request id gets the first answer,
+and a crash at any point is answered after a restart with the work done once; tested against a fake of Sim Hours'
+relay server (`tests/test_contract.py`), then on Sim Hours itself: Check health and Check contract pass over the relay
+on a contract-check endpoint (`evidence/simhours-checks/contract-check-relay-2026-12-24.json`). The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
+published).
 
 ## Layout so far
 
@@ -63,10 +69,13 @@ privately in `docs/` (not published).
 | `opagent/people.py` | The pipeline of record: each person's stage, counts and dates in one place |
 | `opagent/spend.py` | R12: spend per agent, run and simulated day; a call that could pass a cap is refused before it is made; the owner's kill |
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
+| `opagent/contract.py` | The endpoint's tools as one table (contract-check@1.0.0 first), whichever carrier brings the call: each call written down by its message id before the work, the same request id answered from the first answer, the answer stored before it is sent |
+| `opagent/relay.py` | Transport: Relay. Long polls Sim Hours' relay for calls, acknowledges, answers, replies before the deadline, sends what a crash left unsent; `uv run python -m opagent.relay --contract contract-check` (`SIMHOURS_RELAY_URL`, `SIMHOURS_RELAY_KEY` in `.env`) |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
+| `tests/test_contract.py`, `tests/fake_relay.py` | Our copy of Sim Hours' Check contract rules over the relay carrier, against a fake of Sim Hours' relay server, with a crash at each stage of an item |
 | `tests/test_pilot_week2.py`, `tests/conftest.py` | The pilot hand-off against Week 2's own front door, started from the Week 2 clone (`WEEK2_REPO`, default `~/Projects/trp2-delivery-harness`; skipped without it) with a test key and its files in a temporary folder, not its `scripts/serve.sh`, which needs the real key and writes graded records in the clone |
 | `tests/e2e_restart.sh`, `tests/restart_drive.py`, `tests/flow.py` | The restart test: one prospect from new to a placed pilot order, killed (`kill -9`) at each outbox state and mid-run, started again, and compared with an unbroken run |
 | `market/companies/`, `market/schema/` | The simulated market: one file per team (4 written by hand, 28 from `market/generate.py --seed 7`, each reviewed), each person with a role, a need, a budget, objections, facts told freely or only when asked well, behaviours and what should happen to them. Invented: `.example` domains, no real people |
@@ -108,7 +117,8 @@ the `large` route was served by Super; Kimi did not answer within 180 s (`eviden
 
 From my Week 2 repository ([delivery-harness](https://github.com/kidus888/delivery-harness) at `e1e8859`), each file
 saying what it took and what changed: `opagent/llm.py` (changed: no order store; a reported-down model goes to its
-backup), `opagent/mcpx.py`, `opagent/webhooks.py`, `opagent/jsonx.py` (unchanged), `tests/stub_model.py` (the
+backup), `opagent/mcpx.py` (changed: requests may be signed, and a connection refused partway closes what it
+opened), `opagent/webhooks.py`, `opagent/jsonx.py` (unchanged), `tests/stub_model.py` (the
 server; the Halden Trail script removed), `scripts/set_secret.sh` (default variable name), `config/models.yaml` (the
 model and backup choices). Libraries: the MCP Python SDK, Starlette, uvicorn, httpx2, PyYAML, jsonschema, pytest.
 Specification: Standard Webhooks (standardwebhooks.com); `tests/test_reused.py::test_signature_check` uses the

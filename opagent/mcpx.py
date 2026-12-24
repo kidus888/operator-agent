@@ -86,10 +86,18 @@ class Remote:
     async def _connect(self) -> Client:
         if self._client is None:
             stack = AsyncExitStack()
-            headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-            http = await stack.enter_async_context(httpx2.AsyncClient(headers=headers, timeout=self.timeout, auth=self.auth))
-            transport = streamable_http_client(self.url, http_client=http)
-            self._client = await stack.enter_async_context(Client(transport, read_timeout_seconds=self.timeout))
+            try:
+                headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+                http = await stack.enter_async_context(httpx2.AsyncClient(headers=headers, timeout=self.timeout, auth=self.auth))
+                transport = streamable_http_client(self.url, http_client=http)
+                self._client = await stack.enter_async_context(Client(transport, read_timeout_seconds=self.timeout))
+            except BaseException:
+                # a connection refused partway (a 401 for a wrong key) closes what it opened (Week 3: it was left open)
+                try:
+                    await stack.aclose()
+                except Exception:
+                    pass
+                raise
             self._stack = stack
         return self._client
 

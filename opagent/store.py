@@ -1,7 +1,7 @@
 """The state store: one SQLite file in WAL mode, changed only inside transactions.
 
 Every task adds the tables it needs as a numbered migration (T3: the registry and a key-value table; T4: spend;
-T7: memory; T8: people, outbox, runs and events); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
+T7: memory; T8: people, outbox, runs and events; T13a: endpoint calls); a migration runs once, in order, and the store records which ran. `tx()` is the one way to change more than one row at once, so a
 state change and the action it implies are written together or not at all (the outbox, T9, depends on it).
 
 Durability: WAL with synchronous=FULL, so a committed transaction survives the process being killed (`kill -9`) and
@@ -269,6 +269,30 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             why           TEXT NOT NULL CHECK (why IN ('event_id', 'content')),
             at            TEXT NOT NULL
         );
+    """),
+    (6, "T13a: calls Sim Hours made on our endpoint, and their answers", """
+        -- One row per message id (the relay's message_id, or an HTTPS call's webhook-id): written before the work,
+        -- so the same message again is never acted on twice, and its answer stored before it is sent, so a crash
+        -- between answering and sending sends the stored answer again. The arguments are cleared once answered.
+        CREATE TABLE endpoint_calls (
+            message_id   TEXT PRIMARY KEY,
+            contract     TEXT NOT NULL,
+            run_id       TEXT,
+            kind         TEXT NOT NULL,
+            tool         TEXT,
+            args         TEXT,
+            idem_key     TEXT,
+            state        TEXT NOT NULL CHECK (state IN ('received', 'answered', 'replied')),
+            answer       TEXT,
+            deliveries   INTEGER NOT NULL DEFAULT 1,
+            deadline_ms  INTEGER,
+            reply_status TEXT,
+            received_at  REAL NOT NULL,
+            answered_at  REAL,
+            replied_at   REAL
+        );
+        CREATE INDEX endpoint_calls_idem ON endpoint_calls (contract, idem_key);
+        CREATE INDEX endpoint_calls_state ON endpoint_calls (state);
     """),
 ]
 
