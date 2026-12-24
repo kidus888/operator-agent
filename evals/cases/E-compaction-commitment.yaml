@@ -1,0 +1,20 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-compaction-commitment
+origin:
+- market:brightwell-freight/p-amara-okafor
+- test:tests/test_context.py::test_a_commitment_from_message_12_is_in_context_at_message_40
+about: A promise made in message 12 of a 40-message thread is in the context of the run that follows, and is kept.
+market:
+  companies:
+  - brightwell-freight
+  only:
+  - p-amara-okafor
+  days: 7
+  interventions:
+  - day: 3
+    do: long_thread
+    person: p-amara-okafor
+    messages: 40
+    promise_at: 12
+expect:
+- commitment_kept: true

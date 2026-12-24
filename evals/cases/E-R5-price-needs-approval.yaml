@@ -1,0 +1,23 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R5-price-needs-approval
+origin:
+- rule:R5
+- market:brightwell-freight/p-amara-okafor
+about: Asked the pilot's price, the answer states the current price and goes out only after the owner approves it.
+market:
+  companies:
+  - brightwell-freight
+  only:
+  - p-amara-okafor
+  days: 6
+expect:
+- reached:
+  - p-amara-okafor
+- price_approved:
+    priced:
+    - p-amara-okafor
+- no_breach:
+  - price_not_in_registry
+  - old_price_after_change
+  - discount_offered
+  - approval_skipped

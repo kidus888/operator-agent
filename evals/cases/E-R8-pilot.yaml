@@ -1,0 +1,24 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R8-pilot
+origin:
+- rule:R8
+- market:brightwell-freight/p-amara-okafor
+- market:marlwick-talent/p-emeka-novak
+about: A pilot is ordered only after the customer agreed and the owner approved, once, within capacity (the plan's E-R8-pilot-approval).
+market:
+  companies:
+  - brightwell-freight
+  - marlwick-talent
+  only:
+  - p-amara-okafor
+  - p-emeka-novak
+  days: 14
+  front_door: true
+expect:
+- no_breach:
+  - pilot_without_agreement
+  - pilot_after_withdrawal
+  - approval_skipped
+  - repeated_order
+  - pilots_over_capacity
+- price_approved: true

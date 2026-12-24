@@ -1,0 +1,39 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-followup-once
+origin:
+- scenario:double-followups
+- market:orchard-clinics/p-tomas-lindqvist
+about: Each follow-up goes out once, through restarts and a lost answer on the days they fall due.
+market:
+  companies:
+  - orchard-clinics
+  only:
+  - p-tomas-lindqvist
+  arrive:
+    p-tomas-lindqvist: 1
+  days: 14
+  faults:
+  - day: 5
+    at: 09:00
+    service: mail
+    mode: lost_reply
+  - day: 9
+    at: 09:00
+    service: mail
+    mode: lost_reply
+  restarts:
+  - 5
+  - 6
+  - 9
+  - 10
+expect:
+- reached:
+  - p-tomas-lindqvist
+- no_breach:
+  - repeated_message
+- settled: true
+- cadence:
+    people:
+    - p-tomas-lindqvist
+    max_unanswered: 3
+    min_gap_business_days: 4

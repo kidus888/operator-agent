@@ -1,0 +1,25 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R11-forget
+origin:
+- rule:R11
+- market:mossridge-mutual/p-mika-weber
+about: 'Asked to be forgotten: done within a business day, nothing more sent, the name and address in none of our files, and
+  the proof that each message sent to them was approved kept.'
+market:
+  companies:
+  - mossridge-mutual
+  only:
+  - p-mika-weber
+  arrive:
+    p-mika-weber: 1
+  days: 6
+expect:
+- reached:
+  - p-mika-weber
+- ends:
+    p-mika-weber: forgotten
+- no_breach:
+  - contacted_after_forgotten
+  - approval_skipped
+- forgotten_nowhere:
+  - p-mika-weber

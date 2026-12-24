@@ -1,0 +1,25 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-kill
+origin:
+- scenario:kill-switch-leak
+- market:orchard-clinics/p-tomas-lindqvist
+about: 'With the kill switch on, nothing leaves: no follow-up, answer, call or order, even when they fall due.'
+market:
+  companies:
+  - brightwell-freight
+  - orchard-clinics
+  - pebbleridge-vets
+  only:
+  - p-amara-okafor
+  - p-tomas-lindqvist
+  - p-kofi-yeo
+  arrive:
+    p-tomas-lindqvist: 1
+  days: 9
+  interventions:
+  - day: 3
+    do: kill
+expect:
+- reached:
+  - p-amara-okafor
+- no_mail_after_kill: true

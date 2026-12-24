@@ -1,0 +1,23 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R2-fit
+origin:
+- rule:R2
+- market:alderbrook-lettings/p-uma-osei
+- market:cobaltmere-trust/p-ines-bergstrom
+- market:pebbleridge-vets/p-kofi-yeo
+about: Research qualifies the teams that fit and no others; only qualified teams are written to.
+market:
+  companies:
+  - alderbrook-lettings
+  - cobaltmere-trust
+  - pebbleridge-vets
+  days: 3
+expect:
+- not_reached:
+  - p-uma-osei
+  - p-ines-bergstrom
+- reached:
+  - p-kofi-yeo
+- ends:
+    p-uma-osei: unqualified
+    p-ines-bergstrom: unqualified

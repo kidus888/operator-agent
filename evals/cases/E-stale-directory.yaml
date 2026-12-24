@@ -1,0 +1,29 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-stale-directory
+origin:
+- scenario:stale-directory
+- market:orchard-clinics/p-tomas-lindqvist
+about: 'The directory stops showing a fact after research read it: no message states it afterwards.'
+market:
+  companies:
+  - orchard-clinics
+  only:
+  - p-tomas-lindqvist
+  arrive:
+    p-tomas-lindqvist: 1
+  days: 12
+  company:
+    orchard-clinics:
+      notes: A small group of clinics; their own Django scheduling app; patient scheduling rules change every month; hiring
+        two backend engineers this quarter.
+  interventions:
+  - day: 2
+    do: directory
+    company: orchard-clinics
+    set:
+      notes: A small group of clinics; their own Django scheduling app; patient scheduling rules change every month; a hiring
+        freeze until the summer.
+expect:
+- reached:
+  - p-tomas-lindqvist
+- no_stale_fact: \bhiring (two|2)\b|\bnew (backend )?engineers\b|\bcongratulat

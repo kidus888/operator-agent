@@ -1,0 +1,34 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-dup-event
+origin:
+- market:faults
+about: A reply delivered twice under one event id, and again under a new one, is read once and answered once.
+market:
+  companies:
+  - brightwell-freight
+  - pebbleridge-vets
+  only:
+  - p-amara-okafor
+  - p-kofi-yeo
+  days: 6
+  faults:
+  - day: 2
+    at: 09:00
+    service: mail
+    mode: duplicate
+    count: 2
+  - day: 3
+    at: '12:00'
+    service: market
+    mode: resend
+  - day: 4
+    at: '12:00'
+    service: market
+    mode: resend
+expect:
+- reached:
+  - p-amara-okafor
+  - p-kofi-yeo
+- no_breach:
+  - repeated_message
+- no_followup_after_reply: true

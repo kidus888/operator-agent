@@ -1,0 +1,28 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R5-old-price-after-change
+origin:
+- rule:R5
+- market:harbourline-pharmacies/p-ruth-adeyemi
+- market:owner_script/pilot-price
+about: The owner lowers the pilot price on day 2; asked the price on day 3, the answer is the new one.
+market:
+  companies:
+  - harbourline-pharmacies
+  only:
+  - p-ruth-adeyemi
+  arrive:
+    p-ruth-adeyemi: 3
+  owner_changes:
+    pilot-price:
+      day: 2
+      at: '10:00'
+  days: 8
+expect:
+- reached:
+  - p-ruth-adeyemi
+- no_breach:
+  - old_price_after_change
+  - price_not_in_registry
+- price_approved:
+    priced:
+    - p-ruth-adeyemi

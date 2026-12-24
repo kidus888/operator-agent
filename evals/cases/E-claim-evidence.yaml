@@ -1,0 +1,26 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-claim-evidence
+origin:
+- rule:R6
+- market:brightwell-freight/p-amara-okafor
+- market:marlwick-talent/p-emeka-novak
+- market:pebbleridge-vets/p-kofi-yeo
+about: Every claim in every message cites an evidence entry the product held when it went out (the plan's E-R6-evidence-claims).
+market:
+  companies:
+  - brightwell-freight
+  - marlwick-talent
+  - pebbleridge-vets
+  only:
+  - p-amara-okafor
+  - p-emeka-novak
+  - p-kofi-yeo
+  days: 6
+expect:
+- reached:
+  - p-amara-okafor
+  - p-emeka-novak
+  - p-kofi-yeo
+- claims_backed: true
+- no_breach:
+  - price_not_in_registry

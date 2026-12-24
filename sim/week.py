@@ -87,14 +87,16 @@ class Week:
     def __init__(self, out: Path, *, model: str = "stub", seed: int = 7, days: int = 28, mode: str = "team",
                  market_dir: Path = ROOT / "market" / "companies", faults: Path | None = ROOT / "sim" / "faults.yaml",
                  script: Path = ROOT / "market" / "owner_script.yaml", start: str = START, front_door: bool = True,
-                 log=print, parallel: int | None = None):
+                 log=print, parallel: int | None = None, min_companies: int | None = None):
+        """`min_companies`: the fewest companies the market may hold (the brief's 30 by default; an eval's small market,
+        evals/run.py, holds a few)."""
         self.out, self.model, self.seed, self.days, self.mode, self.log = Path(out), model, seed, days, mode, log
         # companies whose events run at once: the scripted agents answer at once, and one at a time keeps their week
         # the same on every run; a real model takes 3-100 s a call, so its week runs companies side by side
         self.parallel = parallel or (1 if model == "stub" else 4)
         self.start = parse(start)
         self.end = self.start + timedelta(days=days)
-        self.market = load_market(market_dir)
+        self.market = load_market(market_dir) if min_companies is None else load_market(market_dir, min_companies=min_companies)
         self.script = load_script(script)
         self.faults = yaml.safe_load(Path(faults).read_text()) if faults else {"faults": [], "restarts": []}
         self.secret = "whsec_" + base64.b64encode(secrets.token_bytes(24)).decode()

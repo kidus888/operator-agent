@@ -93,8 +93,8 @@ def problems(companies: list[dict], *, min_companies: int = MIN_COMPANIES) -> li
     if len(companies) < min_companies:
         out.append(f"{len(companies)} companies; the brief asks for at least {min_companies}")
     present = {b["kind"] for c in companies for p in c["people"] for b in p.get("behaviours", [])}
-    for kind, what in REQUIRED_BEHAVIOURS.items():
-        if kind not in present:
+    for kind, what in REQUIRED_BEHAVIOURS.items():          # the whole market's; an eval's few companies (evals/) hold
+        if kind not in present and min_companies >= MIN_COMPANIES:   # only what their case needs
             out.append(f"nobody in the market {what} ({kind})")
     return out
 

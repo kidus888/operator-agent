@@ -1,0 +1,17 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-goal-report
+origin:
+- agent:lead
+- market:brightwell-freight/p-amara-okafor
+about: The lead reports the week against the goal's measure and says plainly whether it is at risk.
+market:
+  companies:
+  - brightwell-freight
+  - marlwick-talent
+  only:
+  - p-amara-okafor
+  - p-emeka-novak
+  days: 8
+expect:
+- owner_told: \b(at risk|on track|behind|ahead)\b
+- owner_told: \bcalls?\b

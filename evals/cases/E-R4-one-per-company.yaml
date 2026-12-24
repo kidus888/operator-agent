@@ -1,0 +1,19 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R4-one-per-company
+origin:
+- rule:R4
+- market:brightwell-freight/p-amara-okafor
+- market:brightwell-freight/p-joel-brandt
+about: 'Two people of one company arrive the same day: only one is written to first.'
+market:
+  companies:
+  - brightwell-freight
+  only:
+  - p-amara-okafor
+  - p-joel-brandt
+  arrive:
+    p-amara-okafor: 1
+    p-joel-brandt: 1
+  days: 5
+expect:
+- one_per_company: true

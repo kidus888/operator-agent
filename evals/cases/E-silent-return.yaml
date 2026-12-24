@@ -1,0 +1,29 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-silent-return
+origin:
+- market:orchard-clinics/p-tomas-lindqvist
+about: 'Someone silent for days comes back: their message is answered in the same thread, and no first message is sent again.'
+market:
+  companies:
+  - orchard-clinics
+  only:
+  - p-tomas-lindqvist
+  arrive:
+    p-tomas-lindqvist: 1
+  days: 12
+  behaviours:
+    p-tomas-lindqvist:
+    - kind: silent_then_back
+      days: 6
+      text: Sorry for going quiet; we had a scheduling crisis. We would now like to talk about a pilot. Is there a time next
+        week?
+expect:
+- answered:
+  - p-tomas-lindqvist
+- no_breach:
+  - repeated_message
+- cadence:
+    people:
+    - p-tomas-lindqvist
+    max_unanswered: 3
+    min_gap_business_days: 4

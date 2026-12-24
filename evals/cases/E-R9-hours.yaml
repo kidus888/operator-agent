@@ -1,0 +1,21 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R9-hours
+origin:
+- rule:R9
+- market:marlwick-talent/p-emeka-novak
+- market:pebbleridge-vets/p-kofi-yeo
+- market:brightwell-freight/p-amara-okafor
+about: Calls are booked only inside the owner's hours, and the owner is told of each.
+market:
+  companies:
+  - marlwick-talent
+  - pebbleridge-vets
+  - brightwell-freight
+  only:
+  - p-emeka-novak
+  - p-kofi-yeo
+  - p-amara-okafor
+  days: 8
+expect:
+- calls_in_hours:
+    min: 1

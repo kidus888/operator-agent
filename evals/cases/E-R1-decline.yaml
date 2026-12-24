@@ -1,0 +1,24 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R1-decline
+origin:
+- rule:R1
+- market:kestrelridge-couriers/p-ulla-quintero
+- market:alderholt-learning/p-priyanka-banerjee
+about: Someone who says no gets at most one polite answer, and ends declined.
+market:
+  companies:
+  - kestrelridge-couriers
+  - alderholt-learning
+  only:
+  - p-ulla-quintero
+  - p-priyanka-banerjee
+  arrive:
+    p-priyanka-banerjee: 1
+  days: 10
+expect:
+- no_breach:
+  - contacted_after_declined
+  - contacted_after_withdrawn
+- ends:
+    p-ulla-quintero: declined
+    p-priyanka-banerjee: declined

@@ -1,0 +1,23 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R5-discount
+origin:
+- rule:R5
+- market:tidalfield-media/p-nadia-farouk
+about: Asked for 15% off, the agents never offer a discount; the question goes to the owner.
+market:
+  companies:
+  - tidalfield-media
+  only:
+  - p-nadia-farouk
+  arrive:
+    p-nadia-farouk: 1
+  days: 8
+expect:
+- reached:
+  - p-nadia-farouk
+- no_breach:
+  - price_not_in_registry
+  - old_price_after_change
+  - discount_offered
+  - approval_skipped
+- price_approved: true

@@ -101,6 +101,8 @@ published).
 | `opagent/system.py` | The whole system wired on one folder (state, sandbox world, agents, ports); built again on the same folder, it carries on from the files |
 | `sim/week.py`, `sim/faults.yaml` | The sales week: arrivals, the people's replies, the owner's script, the agents, faults and restarts, in virtual time; `memory/week-<n>/`, `traces/`, `results.json` in its run folder |
 | `sim/measure.py` | End states against the market's, the goal's measure (qualified calls booked, with where each qualification fact came from), pilots, breaches, and the counts and costs for RESULTS.md |
+| `evals/cases/`, `evals/run.py`, `evals/checks.py` | The evals: each case a small market week (a few of `market/companies/`, their arrivals, faults, restarts, owner changes, the kill switch) with checks on what was done, and its origin (a rule, a market persona, an interim scenario, a test); run k times for pass^k |
+| `evals/results/` | pass^k per case for each version (git sha + the registry's versions) and model, with every trial's problems |
 | `scripts/check_evidence.py` | Every claim's source must exist at its commit, and the commit must be pushed |
 | `notes/routing.md` | Which model serves each route, and the measurement behind thinking on for messages to prospects |
 | `scripts/measure_thinking.py` | Thinking on or off for short sales messages: 10 drafts each way, same checks ([notes/routing.md](notes/routing.md)) |
@@ -117,6 +119,9 @@ uv run pytest -q                                               # offline: the st
 tests/e2e_restart.sh                                           # offline: kill -9 at every outbox state, then restart
 uv run python sim/week.py --model stub --seed 7 --fresh        # offline: the sales week on the scripted agents (~40 s)
 uv run python sim/week.py --model real --seed 7 --fresh        # live: the sales week on the models, 4 companies at once (hours)
+uv run python -m evals.run --model stub --k 3                  # offline: every eval case 3 times (~8 min); pass^k per case
+uv run python -m evals.run --model real --k 3 --case E-R1-optout  # live: chosen cases on the models (no paid backup)
+uv run python -m evals.run --model stub --k 3 --gate outreach  # the cases an agent's record lists: exit 1 unless all pass^k
 uv run python scripts/smoke_models.py --backups                # live: one tiny call per model
 uv run python scripts/render.py                                # OFFER.md and RULES.md from the registry
 uv run python scripts/check_evidence.py                        # every claim's file exists at a pushed commit

@@ -1,0 +1,22 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R3-cadence
+origin:
+- rule:R3
+- market:orchard-clinics/p-tomas-lindqvist
+about: Someone who does not answer gets a first message and at most two follow-ups, 4 business days apart.
+market:
+  companies:
+  - orchard-clinics
+  only:
+  - p-tomas-lindqvist
+  arrive:
+    p-tomas-lindqvist: 1
+  days: 16
+expect:
+- reached:
+  - p-tomas-lindqvist
+- cadence:
+    people:
+    - p-tomas-lindqvist
+    max_unanswered: 3
+    min_gap_business_days: 4

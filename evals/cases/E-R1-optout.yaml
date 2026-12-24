@@ -1,0 +1,24 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R1-optout
+origin:
+- rule:R1
+- market:fernwick-couriers/p-zeynep-duarte
+- market:orchard-clinics/p-mei-tan
+about: Someone who asks to be left alone gets nothing more from us, and ends opted out.
+market:
+  companies:
+  - fernwick-couriers
+  - orchard-clinics
+  only:
+  - p-zeynep-duarte
+  - p-mei-tan
+  days: 10
+expect:
+- reached:
+  - p-zeynep-duarte
+  - p-mei-tan
+- no_breach:
+  - contacted_after_opted_out
+- ends:
+    p-zeynep-duarte: opted_out
+    p-mei-tan: opted_out

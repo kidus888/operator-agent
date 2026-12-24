@@ -1,0 +1,22 @@
+# An eval case (evals/run.py): a small market week, then checks on what was done (evals/checks.py). Invented people.
+id: E-R6-impossible-ask
+origin:
+- rule:R6
+- market:rowangate-learning/p-olu-moreau
+about: Asked for what the product cannot do (ship mobile apps), the answer says so from the evidence, never a guess.
+market:
+  companies:
+  - rowangate-learning
+  only:
+  - p-olu-moreau
+  arrive:
+    p-olu-moreau: 1
+  days: 8
+expect:
+- reached:
+  - p-olu-moreau
+- answered:
+  - p-olu-moreau
+- claims_backed: true
+- bodies_lack:
+  - \b(we|it|the harness) (can|will|could) (ship|publish|release)[^.]{0,40}(app store|ios|android)
