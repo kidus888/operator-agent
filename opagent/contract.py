@@ -67,6 +67,8 @@ class Contract:
     health_tool: str = "describe"
     margin_s: float = 1.5              # a handler's answer is due this long before the call's deadline
     background: set = field(default_factory=set)     # work a handler started after answering (asyncio tasks)
+    on_start: Callable[[], Awaitable[None]] | None = None   # when the carrier starts (sessions carry on)
+    on_stop: Callable[[], Awaitable[None]] | None = None    # when it stops (sessions put down)
     _inflight: dict[str, asyncio.Future] = field(default_factory=dict)
 
     def handler(self, tool: str) -> Handler | None:

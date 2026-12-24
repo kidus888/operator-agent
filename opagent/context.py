@@ -223,13 +223,21 @@ class Assembler:
         o = self._owner()
         av, voice, goal = o["availability"], o["voice"], o["goal"]
         hours = "; ".join(f"{', '.join(w['days'])} {w['from']}-{w['to']}" for w in av["windows"])
-        lines = [f"Goal: {goal['measure']} = {goal['target']} in {goal.get('period', 'the sales week')}.",
+        lines = [f"Goal: {goal['measure']} = {goal['target']} in {goal.get('period', 'the sales week')}."
+                 + (f" In the owner's words: {' '.join(goal['text'].split())}" if goal.get("text") else ""),
                  f"Sign every message: {voice['signature']}.",
                  "Tone: " + "; ".join(voice.get("tone", [])) + ".",
                  f"Hours (UTC{av['utc_offset']}): {hours}; calls are {av['call_minutes']} minutes.",
                  "Rules:"]
         lines += [f"- {r['id']}: {' '.join(r['text'].split())}" for r in o["rules"]]
-        return Part("\n".join(lines), refs=[o["id"]], versions={f"owner:{o['id']}": o["version"]})
+        trimmed = 0
+        if o.get("brief"):                    # a Sim Hours run's brief: the owner's own words, read before the rules
+            text = o["brief"]["text"].strip()
+            room = max(400, 4 * (sec["budget_tokens"] - estimate("\n".join(lines))) - 200)
+            if len(text) > room:
+                text, trimmed = text[:room].rsplit(" ", 1)[0] + " (cut here for length)", 1
+            lines[1:1] = [f"The owner's brief, in their words (what it asks binds you as the rules below do):\n{text}"]
+        return Part("\n".join(lines), refs=[o["id"]], versions={f"owner:{o['id']}": o["version"]}, trimmed=trimmed)
 
     async def _src_lessons(self, sec, subject, thread, record) -> Part:
         rows = list(reversed(self.memory.entries("business", self.owner_id, prefix="lesson:")))[: sec.get("k", 3)]

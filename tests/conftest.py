@@ -38,6 +38,21 @@ def serve():
         s.should_exit = True
 
 
+@pytest.fixture(autouse=True)
+def no_real_models(monkeypatch):
+    """No test reaches a real model: a System built without models (a Sim Hours session in production) would use the
+    keys in .env; here it gets models with no key, which llm refuses at once (Refused), before any request."""
+    from opagent import llm, system
+
+    def keyless(killed):
+        monkeypatch.delenv("NO_KEY_IN_TESTS", raising=False)
+        cfg = {"providers": {"none": {"base_url": "http://127.0.0.1:9", "key_env": "NO_KEY_IN_TESTS"}},
+               "models": {"small": {"provider": "none", "id": "refused-in-tests"}},
+               "routes": {"small": {"model": "small"}, "large": {"model": "small"}, "large_fast": {"model": "small"}}}
+        return llm.Models(cfg, killed=killed)
+    monkeypatch.setattr(system, "real_models", keyless)
+
+
 @pytest.fixture
 def fake_models(monkeypatch):
     """A function answer -> (Models whose every route is a stub, calls seen). `answer`: a dict (sent as JSON), a string,

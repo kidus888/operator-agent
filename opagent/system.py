@@ -48,18 +48,23 @@ def real_models(killed) -> llm.Models:
 class System:
     def __init__(self, root: Path, models=None, *, owner_id: str = "developer", start: str = START, mode: str = "team",
                  heartbeat: bool = True, factory_url: str | None = None, factory_secret: str = "", run_id: str = "local",
-                 trace_dir: Path | None = None, parallel: int = 1):
+                 trace_dir: Path | None = None, parallel: int = 1, ports=None):
         """`models`: an llm.Models; None: the real ones (config/models.yaml), stopped by this system's kill switch.
         `heartbeat=False` leaves the scheduler out: only events run agents (the T8 tests drive the event path alone).
-        `parallel`: how many companies' events run at once (opagent/dispatch.py)."""
+        `parallel`: how many companies' events run at once (opagent/dispatch.py).
+        `ports`: the services the agents call, when they are not the local sandbox world's (a Sim Hours session, T13:
+        a function of this system's store and clock, returning the ports); then there is no `world`."""
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True)
         self.root, self.owner_id = root, owner_id
         self.store = Store(root / "state.db")
         registry.seed_store(self.store)
         self.clock = VirtualClock(self.store, start=start)
-        self.world = LocalWorld(root / "world.db", self.clock, registry.current(self.store, "owner", owner_id))
-        self.ports = local_ports(self.world, factory_url=factory_url, factory_secret=factory_secret, run_id=run_id)
+        if ports is None:
+            self.world = LocalWorld(root / "world.db", self.clock, registry.current(self.store, "owner", owner_id))
+            self.ports = local_ports(self.world, factory_url=factory_url, factory_secret=factory_secret, run_id=run_id)
+        else:
+            self.world, self.ports = None, ports(self.store, self.clock)
         owner = registry.current(self.store, "owner", owner_id)
         self.memory, self.people = Memory(self.store, self.clock, owner), People(self.store, self.clock)
         self.spend = Spend(self.store, self.clock, owner)

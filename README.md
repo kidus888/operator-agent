@@ -42,7 +42,12 @@ and out of every file, the world's tools learned at the start with MCP `tools/li
 kept once, status and stop; every call's arguments are kept with tokens hidden and URLs cut to their host, since the
 contract's exact fields are learned from its calls (`tests/test_operator.py`). On Sim Hours, an operator endpoint on
 the relay passes Check health and Check contract (10 of 10 rows) on the second round; the first round's three
-failures, the answers that fixed them and the sample calls are in `evidence/simhours-checks/operator-relay-2026-12-24.json`. The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
+failures, the answers that fixed them and the sample calls are in `evidence/simhours-checks/operator-relay-2026-12-24.json`.
+Each session runs its own system in its own folder (`opagent/session.py`): the brief goes into that session's registry
+as the client the agents work for (`opagent/brief.py`: its name, goal, and words, which every agent reads before the
+rules; the seed's products are paused), delivered events join its inbox once each with its clock following Sim Hours'
+virtual time, `stop` is its kill switch, and a restart carries it on from its files. Until the world's tools are mapped
+(`opagent/services/simhours.py`), everything a session decides waits in its outbox (`tests/test_session.py`). The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
 published).
 
 ## Layout so far
@@ -77,11 +82,14 @@ published).
 | `opagent/mcpx.py` | MCP tool server from a table, and a reconnecting tool client with whole-call time limits |
 | `opagent/contract.py` | The endpoint's tools as one table (contract-check@1.0.0 first), whichever carrier brings the call: each call written down by its message id before the work, the same request id answered from the first answer, the answer stored before it is sent |
 | `opagent/operator.py` | The operator contract's handlers (`describe`, `start_session`, `deliver`, `status`, `stop`): sessions per run, the world's tools learned with `tools/list`, events kept once, every call kept redacted in `runs/<run_id>/` |
+| `opagent/session.py`, `opagent/brief.py` | A Sim Hours run's own system: its brief into its registry, delivered events into its inbox once each, its clock on Sim Hours' virtual time, `stop` as its kill switch |
+| `opagent/services/simhours.py` | The Sim Hours session's ports: until the world's tools are mapped, every action waits (service down) |
 | `opagent/relay.py` | Transport: Relay. Long polls Sim Hours' relay for calls, acknowledges, answers, replies before the deadline, sends what a crash left unsent; `uv run python -m opagent.relay --contract contract-check` (`SIMHOURS_RELAY_URL`, `SIMHOURS_RELAY_KEY` in `.env`) |
 | `opagent/webhooks.py` | Standard Webhooks signature check on incoming calls (`Signed`); `redact()` for anything logged |
 | `opagent/jsonx.py` | Reading JSON out of a model's answer |
 | `config/models.yaml` | Which model serves each route (`large`, `small`) and its backups |
 | `tests/stub_model.py`, `tests/scripted_agents.py` | A scripted OpenAI-compatible model and each agent's scripted answers, so everything runs offline in tests |
+| `tests/test_session.py` | A session behind the operator handlers: the brief loaded once, events taken once, the clock, the kill switch, a restart, no system for Sim Hours' contract check |
 | `tests/test_operator.py` | The operator handlers over the relay against a fake world that answers `tools/list` only with the run's token: tokens in no file, the world's tools saved, an event twice kept once, status and stop |
 | `tests/test_contract.py`, `tests/fake_relay.py` | Our copy of Sim Hours' Check contract rules over the relay carrier, against a fake of Sim Hours' relay server, with a crash at each stage of an item |
 | `tests/test_pilot_week2.py`, `tests/conftest.py` | The pilot hand-off against Week 2's own front door, started from the Week 2 clone (`WEEK2_REPO`, default `~/Projects/trp2-delivery-harness`; skipped without it) with a test key and its files in a temporary folder, not its `scripts/serve.sh`, which needs the real key and writes graded records in the clone |

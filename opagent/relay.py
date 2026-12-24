@@ -53,6 +53,8 @@ class Relay:
         sender = asyncio.create_task(self._sender())
         try:
             await self.resume()
+            if self.contract.on_start:
+                await self.contract.on_start()
             polls = [asyncio.create_task(self._poll_loop(stop)) for _ in range(self.pollers)]
             await asyncio.gather(*polls)
             if self.tasks:
@@ -60,6 +62,8 @@ class Relay:
             if self.contract.background:                     # e.g. the world's tools, asked for after start_session
                 await asyncio.wait(set(self.contract.background), timeout=30)
         finally:
+            if self.contract.on_stop:
+                await self.contract.on_stop()
             await self._outq.put(None)
             await sender
 

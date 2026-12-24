@@ -34,6 +34,8 @@ from urllib.parse import urlsplit
 
 from .contract import NAME, VERSION, Call, Contract, Handler, obj
 from .mcpx import Remote
+from .services.simhours import unmapped_ports
+from .session import Session, is_check
 
 OPEN = {"type": "object", "additionalProperties": True}
 HIDE = ("token", "secret", "key", "password", "authorization")
@@ -74,9 +76,14 @@ def _run_id(call: Call) -> str:
 
 
 class Operator:
-    def __init__(self, store, runs: Path):
+    def __init__(self, store, runs: Path, *, models=None, ports=unmapped_ports, idle_s: float = 5.0):
+        """`models`: the sessions' llm.Models (None: the real ones); `ports`: their ports, a function of a session's
+        store and clock (opagent/services/simhours.py)."""
         self.store, self.runs = store, Path(runs)
+        self.models, self.ports, self.idle_s = models, ports, idle_s
         self.background: set[asyncio.Task] = set()
+        self.sessions: dict[str, Session] = {}
+        self.loops: dict[str, asyncio.Task] = {}
 
     def folder(self, run_id: str) -> Path:
         safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in run_id)[:120] or "no-run"
@@ -117,6 +124,8 @@ class Operator:
         (folder / "brief.json").write_text(json.dumps(redact({k: v for k, v in a.items() if k != "world"}), indent=2,
                                                       sort_keys=True, default=str) + "\n")
         self._later(self.discover(run_id))
+        if not is_check(a, run_id):            # Sim Hours' Check contract: recorded, and no agent runs for it
+            self._later(self.begin(run_id, a))
         return {"accepted": True, "run_id": run_id, "session_id": run_id, "status": "open"}
 
     async def deliver(self, call: Call, contract: Contract) -> dict:
@@ -131,6 +140,8 @@ class Operator:
         if _find(a, "virtual_now"):
             self.store.execute("UPDATE sessions SET virtual_now=MAX(COALESCE(virtual_now, ''), ?) WHERE run_id=?",
                                str(_find(a, "virtual_now")), run_id)
+        if run_id in self.sessions:
+            self.sessions[run_id].wake.set()
         s = self.session(run_id)
         # Factory contract v1's deliver answers `status`: handled, deferred ("accepted, will act later") or rejected.
         # An event is kept here and acted on by the agents afterwards: deferred.
@@ -152,6 +163,8 @@ class Operator:
             out["virtual_now"] = s["virtual_now"]
         if s and s["world_tools"] is not None:
             out["world_tools"] = s["world_tools"]
+        if run_id in self.sessions:
+            out.update({k: v for k, v in self.sessions[run_id].counts().items() if v is not None})
         return out
 
     async def stop(self, call: Call, contract: Contract) -> dict:
@@ -165,7 +178,38 @@ class Operator:
         self.store.execute("UPDATE sessions SET state='stopped', stopped_at=COALESCE(stopped_at, ?), "
                            "stop_reason=COALESCE(stop_reason, ?) WHERE run_id=?", time.time(), reason, run_id)
         s = self.session(run_id)
+        if run_id in self.sessions:
+            self.sessions[run_id].stop(s["stop_reason"])
         return {"stopped": True, "run_id": run_id, "at": s["stopped_at"], "reason": s["stop_reason"]}
+
+    # --- the sessions' systems ----------------------------------------------------------------------------------------
+
+    async def begin(self, run_id: str, start: dict | None) -> None:
+        """Build the run's system (with its brief the first time) and start its loop."""
+        if run_id in self.sessions:
+            return
+        session = Session(self.store, run_id, self.folder(run_id) / "session", models=self.models, ports=self.ports,
+                          idle_s=self.idle_s)
+        session.open(start)
+        self.sessions[run_id] = session
+        self.loops[run_id] = asyncio.get_running_loop().create_task(session.run())
+
+    async def resume(self) -> None:
+        """At the carrier's start: every open session whose system exists carries on from its files."""
+        for s in self.store.all("SELECT run_id, folder FROM sessions WHERE state='open' ORDER BY started_at"):
+            if (Path(s["folder"]) / "session" / "system" / "state.db").exists():
+                await self.begin(s["run_id"], None)
+
+    async def close(self) -> None:
+        """At the carrier's stop: the loops are put down; the files hold where each run was."""
+        for task in self.loops.values():
+            task.cancel()
+        if self.loops:
+            await asyncio.gather(*self.loops.values(), return_exceptions=True)
+        for session in self.sessions.values():
+            session.close()
+        self.loops.clear()
+        self.sessions.clear()
 
     # --- the world's tools -------------------------------------------------------------------------------------------
 
@@ -198,8 +242,9 @@ class Operator:
         task.add_done_callback(self.background.discard)
 
 
-def operator_contract(store, runs: Path | None = None) -> Contract:
-    op = Operator(store, runs or Path(store.path).parent / "runs")
+def operator_contract(store, runs: Path | None = None, *, models=None, ports=unmapped_ports,
+                      idle_s: float = 5.0) -> Contract:
+    op = Operator(store, runs or Path(store.path).parent / "runs", models=models, ports=ports, idle_s=idle_s)
     c = Contract("operator", "1.0.0", [
         Handler("describe", "operator@1.0.0: who this endpoint is (the health check).", OPEN, op.describe),
         Handler("start_session", "operator@1.0.0: open a session with the brief, the goal and the world's door tokens; "
@@ -213,5 +258,6 @@ def operator_contract(store, runs: Path | None = None) -> Contract:
                 op.stop, key=lambda call: _run_id(call)),
     ], store)
     op.background = c.background              # the relay waits for these (world discovery) before it stops
+    c.on_start, c.on_stop = op.resume, op.close
     c.operator = op
     return c

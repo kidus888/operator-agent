@@ -104,12 +104,16 @@ def test_a_session_keeps_its_door_tokens_out_of_every_file_and_learns_the_worlds
     assert [t["name"] for t in tools] == [t.name for t in WORLD_TOOLS]
     assert tools[0]["input_schema"]["required"] == ["to", "body"]
     assert session["world_tools"] == 3 and session["discovery_error"] is None
-    port_path = fake.world_url.split("127.0.0.1", 1)[1]
-    for f in folder.iterdir():                                                      # never in a file of the run
-        text = f.read_text()
-        assert WORLD_TOKEN not in text and APP_TOKEN not in text and "dGVzdC1vbmx5" not in text, f.name
-        assert port_path not in text, f.name
+    port_path = fake.world_url.split("127.0.0.1", 1)[1].encode()
+    files = [f for f in folder.rglob("*") if f.is_file()]
+    assert any(f.name == "state.db" for f in files)                                # the session's own system too
+    for f in files:                                                                 # never in a file of the run
+        data = f.read_bytes()
+        for secret in (WORLD_TOKEN, APP_TOKEN, "dGVzdC1vbmx5"):
+            assert secret.encode() not in data, f
+        assert port_path not in data, f
     [line] = [json.loads(x) for x in (folder / "calls.jsonl").read_text().splitlines()]
+    assert line["args"]["world"]["mcp_url"] == "http://127.0.0.1/(hidden)"
     assert line["tool"] == "start_session" and line["args"]["world"]["operator_token"] == "(hidden)"
     assert line["args"]["goal"] == {"measure": "qualified_calls_booked", "target": 3}   # the sample payload, kept
     assert json.loads((folder / "brief.json").read_text())["brief"]["goal"] == "3 qualified calls booked"
