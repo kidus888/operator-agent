@@ -233,10 +233,12 @@ def test_each_port_is_the_worlds_tool_with_our_key(tmp_path):
 
         # a pilot order waits for the owner's approval in team chat, for its amount; the decision is read back once
         s.people.add("a_cto", company="a", name="Ines Varga", address="ines@ashgrove.example", source={"kind": "directory"})
-        await p.approvals.request("act-1", kind="pilot_order", payload={"person": "a_cto", "order": {
-            "units": 1, "price_per_unit": 3000, "request_text": "start week-2"}}, summary="pilot")
+        await p.approvals.request("act-1", kind="pilot_order", payload={"person": "a_cto", "order_id": "pilot-a-v1",
+                                  "order": {"units": 1, "price_per_unit": 3000, "request_text": "start week-2"}},
+                                  summary="pilot")
         tool, args = FakeWorld.calls[-1]
         assert tool == "teamchat_request_approval" and args["amount"] == 300000 and args["channel"] == "#owner-approvals"
+        assert args["subject"] == "pilot order pilot-a-v1 (a)"      # the tool asks for "a ticket or an order id"
         got = await p.approvals.decisions(0)
         assert [(d["key"], d["decision"], d["by"]) for d in got] == [("act-1", "approved", "owner")]
         assert await p.approvals.decisions(got[-1]["seq"]) == []

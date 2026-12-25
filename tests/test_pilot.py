@@ -111,8 +111,10 @@ def test_two_pilots_approved_at_once_one_is_placed_and_the_other_hears_its_new_d
     _agree(s, "p-dana")
     _agree(s, "p-ezra")
     _settle(s, approve=False)                                                      # both orders wait for the owner
-    orders = s.world.db.all("SELECT key FROM approvals WHERE kind='pilot_order' AND status='pending'")
+    orders = s.world.db.all("SELECT key, payload FROM approvals WHERE kind='pilot_order' AND status='pending'")
     assert len(orders) == 2
+    # the approval names the order it is for (the world's approval tool asks for "a ticket or an order id")
+    assert all(json.loads(a["payload"])["order_id"].startswith("pilot-") for a in orders)
     for a in orders:                                                               # the owner says yes to both
         s.world.decide(a["key"], "approved")
     _settle(s)

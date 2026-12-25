@@ -38,10 +38,13 @@ from . import outbox as outbox_module, policy, registry, tools
 from .clock import add_business_days, iso, offset, parse
 from .context import Assembler, ContextError
 from .llm import BudgetExceeded, Killed
-from .memory import MemoryRefused
+from .memory import MemoryRefused, due_from_words
 from .people import pilot_places
 from .policy import Action, Facts
 from .trace import Tracer
+
+# what an outage says (the Sim Hours calendar: 503 service_unavailable)
+DOWN = re.compile(r"service_unavailable|unavailable|\bis down\b|timed? ?out|outage|503|502|try again", re.I)
 
 TASKS = {
     "prospect.new": "A new person is in the pipeline. Qualify them against the product(s) on sale: search only if a "
@@ -403,7 +406,10 @@ class Executor:
             try:
                 data = await self._lookup(name, args, subject)
             except Exception as e:
-                return self._out(tracer, turn_id, who, subject, trigger, action, name, "error", [str(e)[:300]], tier=d.tier)
+                why = str(e)[:300]
+                if name == "free_slots" and subject and DOWN.search(why):
+                    why += self._calendar_down(subject, trigger)
+                return self._out(tracer, turn_id, who, subject, trigger, action, name, "error", [why], tier=d.tier)
             return self._out(tracer, turn_id, who, subject, trigger, action, name, "answered", d.reasons, tier=d.tier,
                              data=data)
         if spec.kind == "internal":
@@ -436,7 +442,8 @@ class Executor:
                 if new:
                     self.outbox.add(f"approval:{action.key()}", "approval_request",
                                     {"action_key": action.key(), "needs": d.needs or name, "action": action_dict(action),
-                                     "summary": f"{record['id']} proposes {name} for {subject}: {'; '.join(d.reasons)}"},
+                                     "summary": f"{record['id']} proposes {name} for {subject}: {'; '.join(d.reasons)}",
+                                     "order_id": payload.get("order_id") if kind == "order_pilot" else None},
                                     agent=who, run_id=run_id, subject=subject)
                     if kind == "order_pilot":
                         self.store.execute("INSERT INTO pilots (order_id, product, company, person, channel, state, units, "
@@ -598,6 +605,24 @@ class Executor:
                          row["id"])} if row else {})
 
     # --- lookups, internal changes, effects ----------------------------------------------------------------------------
+
+    def _calendar_down(self, subject: str, trigger: dict) -> str:
+        """The calendar cannot be read: a promise of ours to come back and book, due today, so the call they asked for
+        is not lost. The model asked four times in a row and gave up; no one came back (final attempt 2, 2026-12-25)."""
+        owner = registry.current(self.store, "owner", self.owner_id)
+        due = due_from_words("shortly", self.clock.now(), owner) or self.clock.now() + timedelta(hours=2)
+        kept = str(trigger.get("commitment") or "")
+        # the reminder falling due while the calendar is still down is the same reminder, not the next of a chain
+        key = kept if kept.startswith("commit:calendar:") else \
+            f"commit:calendar:{subject}:{trigger.get('event_id') or trigger.get('key') or 'ask'}"
+        try:
+            self.memory.promise(key, subject=subject, by="us", source_id=trigger.get("event_id") or key,
+                                text="Book the call they asked for: the calendar could not be read when they asked.",
+                                due_at=iso(due), extracted_by="executor")
+        except MemoryRefused:
+            return ""
+        return (f" The calendar is down. A reminder [{key}] brings you back to book their call by {iso(due)}: do not "
+                "ask for free_slots again now. Tell them you will confirm a time shortly.")
 
     async def _lookup(self, name: str, args: dict, subject):
         owner = registry.current(self.store, "owner", self.owner_id)

@@ -4,6 +4,7 @@ Done when (plan, T8): one prospect goes from new to a booked call. Also: each ag
 never chooses an address or a price, approvals are the owner's records and are checked again when they come back, a
 run stops at the kill switch, and the trace never holds a message's text."""
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -474,3 +475,30 @@ def test_a_tool_refused_for_something_fixable_is_not_finished_until_it_is_redone
     # reminded on every turn left: a model that never rewrites it runs out of turns, never ends early
     assert len(calls) == 5 and "internal id C-rules-traced in the body" in calls[1]
     assert all("this task is not finished until you use send_message" in u for u in calls[2:])
+
+
+def test_a_call_asked_for_while_the_calendar_is_down_is_not_lost(tmp_path, fake_models):
+    # final attempt 2 (2026-12-25): asked for a call in a calendar outage, the model asked for slots four times, wrote
+    # "I will propose a slot shortly", and no one came back: the call was never booked
+    seen = []
+
+    def asker(system, user):
+        seen.append(user)
+        if len(seen) == 1:
+            return {"note": "Slots first.", "actions": [{"tool": "free_slots", "args": {"days": 3}}], "done": False}
+        return {"note": "Told them a time comes shortly.", "actions": [], "done": True}
+    models, _ = fake_models(asker)
+    s = System(tmp_path, models)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    s.world.fault("calendar", "down", minutes=120)
+    trigger = {"kind": "reply.received", "key": "reply:m-7", "event_id": "m-7"}
+    s.go(s.executor.run("conversation", "p-dana", trigger))
+    assert "do not ask for free_slots again now" in seen[1], seen[1].split("This run so far")[-1][:900]
+    [c] = [c for c in s.memory.open_commitments("p-dana") if c["key"].startswith("commit:calendar:")]
+    assert (c["key"], c["by"], c["source_id"]) == ("commit:calendar:p-dana:m-7", "us", "m-7")
+    assert s.clock.now() < parse(c["due_at"]) <= s.clock.now() + timedelta(hours=24)
+    # the reminder falls due while the calendar is still down: the same reminder, not the next of a chain
+    seen.clear()
+    s.go(s.executor.run("conversation", "p-dana", {"kind": "commitment.due", "key": f"due:{c['key']}",
+                                                    "commitment": c["key"]}))
+    assert [c["key"] for c in s.memory.open_commitments("p-dana") if "calendar" in c["key"]] == [c["key"]]

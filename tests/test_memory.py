@@ -166,6 +166,20 @@ def test_each_message_yields_its_commitments_once(mem):
     assert (c["by"], c["source_id"], c["extracted_by"], c["due_at"]) == ("us", "m-2", "heuristic", "2027-01-01T13:00:00Z")
 
 
+def test_an_offer_that_waits_on_them_is_not_a_promise():
+    # final attempt 2 (2026-12-25): "if she needs any of those, say so and I'll pass it on" fell due as ours, again
+    body = ("We do not hold FedRAMP. If Priya needs any of those, say so and I'll pass it to our owner. "
+            "So if that matters, I will ask them. I'll send the evidence pack tomorrow.")
+    assert [t for t, _, _ in promises(body, at=parse(MONDAY), owner=OWNER)] == ["I'll send the evidence pack tomorrow."]
+
+
+def test_a_promise_after_and_will_is_found():
+    # final attempt 2 (2026-12-25): "pulling the calendar now and will propose a slot shortly" was read as no promise
+    body = "I'm pulling the owner's calendar now and will propose a 30-minute slot shortly. Our team is growing and will need it."
+    [(text, due, guessed)] = promises(body, at=parse(MONDAY), owner=OWNER)
+    assert text.startswith("I'm pulling") and not guessed
+
+
 def test_a_promise_said_back_in_quotes_is_not_a_new_promise(mem):
     # eval E-compaction-commitment (2026-12-24): each message keeping a promise quoted it, was read as promising it
     # again, and fell due at once

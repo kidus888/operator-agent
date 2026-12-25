@@ -413,3 +413,32 @@ def test_a_clock_that_jumps_past_the_weeks_end_still_ends_the_week_once(tmp_path
     s.scheduler.beat()
     keys = [r["key"] for r in s.store.all("SELECT key FROM events ORDER BY id")]
     assert keys == ["week.start:2026-W53", "week.end:2026-W53", "week.start:2027-W01"]
+
+
+def test_a_message_that_keeps_a_promise_starts_no_new_one(tmp_path, fake_models):
+    # final attempt 2 (2026-12-25): each message keeping a promise offered again in new words ("say so and I'll pass
+    # it to our owner"), was read as a new promise, fell due, and Elena had four messages with no reply between them
+    def answer(system, user):
+        out = scripted_agents.answer(system, user)
+        if '"message_kind": "promise"' in out:
+            got = json.loads(out)
+            got["actions"][0]["args"]["body"] += "\n\nI will send you the security write-up by Friday."
+            out = json.dumps(got)
+        return out
+
+    models, _ = fake_models(answer)
+    s = System(tmp_path, models, heartbeat=True)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    due = iso(s.clock.now().replace(hour=8))
+    s.memory.promise("commit:m1:1", subject="p-dana", text="I will send the pricing sheet today.", by="us",
+                     source_id="m1", due_at=due)
+    s.clock.advance_to(due)
+    for _ in range(4):                                            # the owner approves what waits
+        s.quiet()
+        for request in s.approvals():
+            if request.get("decision") is None:
+                s.world.decide(request["key"], "approved")
+    kept = s.store.all("SELECT state FROM outbox WHERE kind='send_message' AND payload LIKE '%\"promise\"%'")
+    assert [r["state"] for r in kept] == ["done"]
+    assert s.store.one("SELECT status FROM commitments WHERE key='commit:m1:1'")["status"] == "done"
+    assert not [c for c in s.memory.open_commitments("p-dana") if "write-up" in c["text"]]

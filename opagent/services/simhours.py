@@ -494,6 +494,8 @@ class SimApprovals:
             amount = int(round(float(order.get("units", 1)) * float(order.get("price_per_unit", 0)) * 100))
         person = self.world.people.get(payload.get("person") or "")
         subject = (f"{kind} {person['company'] if person else ''} {key}").strip()[:200]
+        if kind == "pilot_order" and payload.get("order_id"):     # the tool asks for "a ticket or an order id"
+            subject = f"pilot order {payload['order_id']} ({person['company'] if person else '?'})"[:200]
         what = summary
         if payload.get("body"):                      # a message: the approver reads what would be sent
             what = (f"{summary}\nTo: {payload.get('to')}\nSubject: {payload.get('subject')}\n\n{payload['body']}"

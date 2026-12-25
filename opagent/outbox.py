@@ -222,7 +222,8 @@ class Outbox:
             product = registry.current(self.store, "product", p["product"])
             return await ports.place(product, p["order_id"], p["order"])
         if kind == "approval_request":
-            return await ports.approvals.request(p["action_key"], kind=p["needs"], payload=p["action"],
+            return await ports.approvals.request(p["action_key"], kind=p["needs"],
+                                                 payload={**p["action"], "order_id": p.get("order_id")},
                                                  summary=p["summary"])
         if kind == "notify_owner":
             return await ports.owner.notify(key, subject=p["subject"], text=p["text"])
@@ -254,6 +255,9 @@ class Outbox:
                 self.store.execute("UPDATE commitments SET status='done', closed_by='outbox', closed_at=?, note=? "
                                    "WHERE key=? AND status='open'", now, f"kept by message {row['key']}",
                                    p["commitment"])
+                # it starts no new one: each message keeping a promise said it again in new words, was read as a
+                # new promise, and Elena had four messages with no reply between them (final attempt 2, 2026-12-25)
+                return None
             return self.store.one("SELECT * FROM messages WHERE seq=?", seq)
         if row["kind"] == "book_call":
             r = self.people.get(person)
