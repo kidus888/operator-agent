@@ -61,8 +61,10 @@ TASKS = {
 
 # A task that is not done until one of these tools has run (or waits for the owner): the model is told what is missing
 # and given another turn when it stops short.
+# a reply is answered, or the person's status says why not (opted out, declined, handed over), or they are forgotten:
+# twice in the final's first attempt a reply run ended with only a memory note (2026-12-25)
 ENDS_WITH = {"prospect.new": {"record_fit"}, "prospect.qualified": {"send_message"}, "pilot.signed": {"order_pilot"},
-             "week.end": {"report_to_owner"}}
+             "week.end": {"report_to_owner"}, "reply.received": {"send_message", "set_status", "forget_person"}}
 FINISHED = ("done", "queued", "waiting_for_owner", "already done", "already pending", "already waiting",
             "waiting_for_capacity")
 
@@ -103,6 +105,20 @@ def finished(answer: dict, results: list[dict]) -> bool:
 
 class Busy(Exception):
     pass
+
+
+ORDER_NOTES = {
+    "waiting": "it waits for the owner's decision: nothing more to do until they decide; you will be called again",
+    "approved": "it is queued and the system places it within moments: nothing more to do now; do not order it again",
+    "refused": "it was refused and not placed",
+    "done": "its term is over"}
+
+
+def _int(v) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _iso(v):
@@ -312,10 +328,15 @@ class Executor:
     def _missing(self, trigger: dict, turns: list[dict], record: dict) -> set[str]:
         """The finishing tools this task still needs, if the record has any of them. One the rules refused for good
         (opted out, one per company) needs nothing more: no rewrite would pass."""
-        needed = ENDS_WITH.get(trigger["kind"], set()) & {t["name"] for t in record["tools"]}
+        tools = {t["name"] for t in record["tools"]}
+        needed = ENDS_WITH.get(trigger["kind"], set()) & tools
         used = {r["tool"] for t in turns for r in t["results"]
                 if r["outcome"] in FINISHED or (r["outcome"] == "refused" and not r.get("fixable"))}
-        return set() if not needed or needed & used else needed
+        # a tool refused for something the model can rewrite is not done with: a reply refused for the evidence ids
+        # in its text was dropped when the next turn proposed nothing (final, 2026-12-25)
+        retry = {r["tool"] for t in turns for r in t["results"]
+                 if r["outcome"] == "refused" and r.get("fixable") and r.get("tool") in tools} - used
+        return (set() if not needed or needed & used else needed) | retry
 
     def _task(self, trigger: dict, turns: list[dict], *, last: bool = False, missing: set[str] = frozenset()) -> str:
         lines = [f"Event: {trigger['kind']}" + (f" ({trigger['note']})" if trigger.get("note") else "") + ".",
@@ -567,7 +588,8 @@ class Executor:
                      company_active=self.people.company_active(row["company"]) if row else [],
                      address_sources=sources or [], flagged_events=flagged, clean_approvals=clean, approval=approval,
                      pilots_open=pilots_open, pilot_free_at=pilot_free_at, killed=self.spend.killed(),
-                     their_words=theirs,
+                     their_words=theirs, company_size=_int(self.memory.get("prospect", row["company"], "crm_size"))
+                     if row and row["company"] else None,
                      handed_with=bool(row) and row["stage"] == "handed_to_owner" and bool(action.derived_from) and bool(
                          self.store.one("SELECT 1 FROM outbox WHERE key IN (%s)" % ",".join("?" * len(action.derived_from)),
                                         *[f"handoff:{row['id']}:{e}" for e in action.derived_from])),
@@ -613,7 +635,10 @@ class Executor:
             if not pilot:
                 return {"state": "none", "note": "no pilot order for this person"}
             if pilot["state"] in ("waiting", "approved", "refused", "done"):      # not placed, or over: nothing to ask
-                return {"order_id": pilot["order_id"], "state": pilot["state"], "moved": False}
+                # said in words: read as "still unplaced", a queued order was ordered again and checked until the run
+                # ran out of turns (final, 2026-12-25)
+                return {"order_id": pilot["order_id"], "state": pilot["state"], "moved": False,
+                        "note": ORDER_NOTES.get(pilot["state"], "")}
             product = registry.current(self.store, "product", pilot["product"])
             status = await self.ports.channel(product).status(pilot["order_id"])
             self.store.execute("UPDATE pilots SET state=?, updated_at=?, note=? WHERE order_id=?", status.get("state"),

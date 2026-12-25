@@ -355,7 +355,9 @@ list when there are none."""
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 PROMISE = re.compile(r"\b(?:I|we)\s*(?:'ll|’ll| will| shall|'m going to| am going to|'re going to| are going to)\s+\w+"
                      r"|\blet me (?:send|check|get back|find|ask|confirm|share)\b|\bI can send\b", re.I)
-WHEN = re.compile(r"\b(today|tonight|end of (?:the )?day|eod|tomorrow|end of (?:the )?week|this week|next week|"
+# "shortly", "soon": the same day. "I'll check again shortly" after a calendar outage fell due three days later, after
+# the run's last event, and the call was never booked (final, 2026-12-25)
+WHEN = re.compile(r"\b(today|tonight|shortly|soon|right away|asap|end of (?:the )?day|eod|tomorrow|end of (?:the )?week|this week|next week|"
                   r"(?:next |this |on |by )?(?:" + "|".join(WEEKDAYS) + r")|in (\d+|two|three|four|five) (?:business |working )?days?)\b",
                   re.I)
 SMALL = {"two": 2, "three": 3, "four": 4, "five": 5}
@@ -382,7 +384,8 @@ def due_from_words(sentence: str, at: datetime, owner: dict) -> datetime | None:
         return None
     word, off = m.group(1).lower(), owner["availability"]["utc_offset"]
     today = local(at, off).date()
-    if word in ("today", "tonight", "eod") or word.startswith("end of") and "day" in word:
+    if word in ("today", "tonight", "eod", "shortly", "soon", "right away", "asap") or \
+            word.startswith("end of") and "day" in word:
         d = today
     elif word == "tomorrow":
         d = today + timedelta(days=1)

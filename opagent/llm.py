@@ -55,6 +55,12 @@ DOWN_WORDS = ("degraded", "cannot be invoked", "temporarily unavailable", "no en
               "not found for account")
 
 
+def _after(chain: list[dict], at: int) -> int:
+    """The next model of the chain not passed over just now (a key refused, or silent lately), else simply the next."""
+    now = time.monotonic()
+    return next((i for i in range(at + 1, len(chain)) if _DOWN.get(chain[i]["id"], 0) <= now), at + 1)
+
+
 def service_down(detail: str) -> bool:
     return any(w in detail.lower() for w in DOWN_WORDS)
 
@@ -99,6 +105,7 @@ _CATALOG: dict[str, dict | None] = {}
 _NO_PARAMS: set[str] = set()          # model ids whose service refused our model-specific settings
 _DOWN: dict[str, float] = {}          # model id -> until when (monotonic) calls go straight to its backup
 DOWN_FOR = 900                        # seconds a model that stopped answering is passed over
+KEY_DOWN_FOR = 3600                   # seconds a model whose key was refused (401, 403) is passed over
 MISSES_BEFORE_BACKUP = 2              # failed tries in a row (silence, 5xx, 410, 429, no connection) before the backup
 SILENCE_S = 180.0                     # the longest silence allowed between a streamed answer's chunks
 
@@ -284,6 +291,15 @@ class Models:
                 raise RuntimeError(f"empty model answer (finish_reason={finish})")
             except Refused as e:
                 said = str(e).lower()
+                # a key refused (expired, revoked) is that service's, not every model's: the next model in the chain
+                # answers. OpenRouter's key expired mid-run and the chain stopped short of NVIDIA's kimi (2026-12-25)
+                if ("http 401" in said or "http 403" in said) and at + 1 < len(chain):
+                    _DOWN[m["id"]] = time.monotonic() + KEY_DOWN_FOR
+                    at, misses, tries = _after(chain, at), 0, 0
+                    print(f"  model {stage}: {m['id']} refused our key ({said[:80]}); backup {chain[at]['id']}",
+                          flush=True)
+                    m, give_up = chain[at], time.monotonic() + 600
+                    continue
                 if ("http 400" in said or "http 422" in said) and attempt < 3:
                     if m.get("params"):                      # a service that does not know a model-specific setting
                         print(f"  model {stage} {m['id']}: settings {sorted(m['params'])} refused; again without them", flush=True)
@@ -306,7 +322,7 @@ class Models:
                     continue
                 if misses >= MISSES_BEFORE_BACKUP and at + 1 < len(chain):
                     _DOWN[m["id"]] = time.monotonic() + DOWN_FOR
-                    at, misses, tries = at + 1, 0, 0
+                    at, misses, tries = _after(chain, at), 0, 0
                     m, give_up = chain[at], time.monotonic() + 600
                     print(f"  model {stage}: {chain[at - 1]['id']} is not answering; backup {m['id']} for the next {DOWN_FOR // 60} minutes", flush=True)
                     continue

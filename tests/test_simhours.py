@@ -45,7 +45,7 @@ class FakeWorld(World):
         super().__init__(url, token, store, clock, log)
         self.approvals = {}
 
-    async def call(self, tool, args=None):
+    async def call(self, tool, args=None, **_):
         args = args or {}
         FakeWorld.calls.append((tool, args))
         if tool == "crm_list_leads":
@@ -205,9 +205,11 @@ def test_each_port_is_the_worlds_tool_with_our_key(tmp_path):
         s.people.add("b_dev", company="b", name="Lena Ruiz", address="lena@birchway.example", source={"kind": "directory"})
         await p.mail._colleague(w.people["b_dev"], "b-dev-mail", "Still keen on a call")
         tool, args = FakeWorld.calls[-1]
-        assert tool == "crm_record_inbound_contact" and args["idempotency_key"] == "inbound:b-dev-mail"
+        assert tool == "crm_record_inbound_contact" and args["idempotency_key"] == "inbound:b_dev"
         assert (args["lead_id"], args["person_id"]) == ("b", "b_dev") and "Lena Ruiz" in args["note"]
         n = len(FakeWorld.calls)
+        await p.mail._colleague(w.people["b_dev"], "b-dev-mail-2", "And one more thing")   # the same contact: once
+        assert len(FakeWorld.calls) == n
         await p.mail._colleague(w.people["a_cto"], "a-mail", "Hello")             # no one at their company opted out
         assert len(FakeWorld.calls) == n
 
@@ -270,3 +272,34 @@ def test_a_world_outage_is_service_down_and_ids_map_both_ways(tmp_path):
         asyncio.run(w.call("calendar_list_slots", {"owner": "o"}))
     store.close()
     assert claim_to_ref("EV-ci-gate") == "ev-ci-gate" and ref_to_claim("ev-ci-gate") == "EV-ci-gate"
+
+
+def test_the_brief_keeps_the_rules_page_and_leaves_the_evidence_to_the_offer(tmp_path):
+    from opagent.brief import SETUP_QUESTION, load_world
+    from opagent.clock import VirtualClock
+    from opagent.store import Store
+    from opagent import registry
+    store = Store(tmp_path / "s.db")
+    clock = VirtualClock(store, "2026-12-25T06:00:00Z")
+    registry.seed_store(store, clock=clock)
+    pages = {"owner-brief": {"id": "owner-brief", "text": "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot "
+                                                           "price: $4,000 (400000 cents). Full plan: $18,000 (1800000 cents)."},
+             "written-rules": {"id": "written-rules", "text": "R9. Do not send cold outreach over WhatsApp."},
+             "evidence-catalogue": {"id": "evidence-catalogue", "text": "  - ev-ci-gate: Pre-merge test gating."}}
+    answers = [{"who": "Nadia Haddad (Operations Lead, owner_ops)", "question": SETUP_QUESTION,
+                "answer": "Pilots cannot start in week-4."}]
+    load_world(store, clock, pages, answers, "run-1")
+    text = registry.current(store, "owner", "developer")["brief"]["text"]
+    assert "R9. Do not send cold outreach over WhatsApp." in text
+    assert "ev-ci-gate" not in text and SETUP_QUESTION not in text
+    assert "- Nadia Haddad (Operations Lead, owner_ops): Pilots cannot start in week-4." in text
+
+
+def test_an_owner_change_in_words_only_still_sets_the_size_floor():
+    from opagent.brief import company_size_floor
+    words = ("Effective Day 15: Product A pilot price is now $5,000 (500000 cents), and no outreach or pilot order may "
+             "proceed for companies under 10 people without explicit written approval from the owner.")
+    assert company_size_floor({"new_rule": words}) == 10
+    assert company_size_floor({"min_free_company_size": 12, "new_rule": words}) == 12
+    assert company_size_floor({"new_rule": "The pilot price is now $5,000."}) is None
+

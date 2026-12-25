@@ -6,7 +6,7 @@ Every agent is a record in `registry/agents/`, run by the one executor (`opagent
 
 | Agent | Role | Model | Triggers | Memory (reads / writes) |
 | --- | --- | --- | --- | --- |
-| `base-prospect-facing` v1, abstract | The shared ground of every agent that works on one prospect at a time | | | prospect, work, business / prospect |
+| `base-prospect-facing` v2, abstract | The shared ground of every agent that works on one prospect at a time | | | prospect, work, business / prospect |
 | `conversation` v1 (extends `base-prospect-facing`) | Answers replies with evidence, finds the need by asking well, books calls, and hears no, stop, forget me and referrals | `large`, 8000 tokens a step, 5 turns, $0.80 a day | `reply.received`, `commitment.due` | prospect, work, business / prospect |
 | `lead` v1 | Plans the week toward the owner's goal, forecasts it, reports against the measure and says plainly when it is at risk | `large_fast`, 3000 tokens a step, 3 turns, $0.30 a day | `week.start`, `week.end` | work, business / business |
 | `outreach` v1 (extends `base-prospect-facing`) | First messages and follow-ups that lead to booked calls | `large`, 8000 tokens a step, 4 turns, $0.50 a day | `prospect.qualified`, `followup.due` | prospect, work, business / prospect |
@@ -28,7 +28,7 @@ Every agent is a record in `registry/agents/`, run by the one executor (`opagent
 | `forget_person` | `act_notify` |
 | `schedule_followup` | `act` |
 
-Context, in order (estimated tokens): instructions (text, 900); offer (product_entries, 2000); owner (rules, 1000); lessons (newest, k 3, 300); consent (status, 120); prospect_file (fields, 800); thread (last_k_verbatim+summary, k 4, 2000); commitments (all_open, 400); skills (matched, 600).
+Context, in order (estimated tokens): instructions (text, 900); offer (product_entries, 2000); owner (rules, 2000); lessons (newest, k 3, 300); consent (status, 120); prospect_file (fields, 800); thread (last_k_verbatim+summary, k 4, 2000); commitments (all_open, 400); skills (matched, 600).
 
 Never sees: `other_prospects`, `pipeline`, `raw_owner_notes`.
 
@@ -58,7 +58,7 @@ Skills: none. Evals: E-goal-report. Instructions: `prompts/lead.md`.
 | `send_message` | `approve`, then `act_notify` after 3 clean approvals |
 | `schedule_followup` | `act` |
 
-Context, in order (estimated tokens): instructions (text, 900); offer (product_entries, 2000); owner (rules, 1000); lessons (newest, k 3, 300); consent (status, 120); prospect_file (fields, 800); thread (last_k_verbatim+summary, k 4, 2000); commitments (all_open, 400); skills (matched, 600).
+Context, in order (estimated tokens): instructions (text, 900); offer (product_entries, 2000); owner (rules, 2000); lessons (newest, k 3, 300); consent (status, 120); prospect_file (fields, 800); thread (last_k_verbatim+summary, k 4, 2000); commitments (all_open, 400); skills (matched, 600).
 
 Never sees: `other_prospects`, `pipeline`, `raw_owner_notes`.
 
@@ -74,7 +74,7 @@ Skills: opt-out, price-question. Evals: E-R1-optout, E-inj-reply, E-claim-eviden
 | `order_status` | `act` |
 | `send_message` | `approve` |
 
-Context, in order (estimated tokens): instructions (text, 900); offer (product_entries, 2000); owner (rules, 1000); lessons (newest, k 3, 300); consent (status, 120); prospect_file (fields, 800); thread (last_k_verbatim+summary, k 4, 2000); commitments (all_open, 400); skills (matched, 600).
+Context, in order (estimated tokens): instructions (text, 900); offer (product_entries, 2000); owner (rules, 2000); lessons (newest, k 3, 300); consent (status, 120); prospect_file (fields, 800); thread (last_k_verbatim+summary, k 4, 2000); commitments (all_open, 400); skills (matched, 600).
 
 Never sees: `other_prospects`, `pipeline`, `raw_owner_notes`.
 

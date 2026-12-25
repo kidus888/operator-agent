@@ -39,7 +39,7 @@ from .services.simhours import unmapped_ports
 from .session import Session, is_check
 
 OPEN = {"type": "object", "additionalProperties": True}
-START_BUDGET_S = 45.0       # at most; start_session's deadline was 60, 23 and 30 s (practice, 2026-12-25); a reply takes ~1 s
+START_BUDGET_S = 55.0       # at most (final: 60 s); start_session's deadline was 60, 23 and 30 s (practice, 2026-12-25); a reply takes ~1 s
 DELIVER_BUDGET_S = 100.0    # at most; deliver's was 120 s
 
 

@@ -28,15 +28,13 @@ from pathlib import Path
 from typing import Callable
 
 from . import registry
-from .brief import load_brief, load_world, owner_change
+from .brief import SETUP_QUESTION, company_size_floor, load_brief, load_world, owner_change
 from .services.ports import NotAllowed, ServiceDown
 from .services.simhours import World, event_payload, unmapped_ports, world_ports
 from .system import START, System
 
 ROUTES: dict[str, str] = {}      # a Sim Hours event kind -> an agents' trigger, when one is a trigger as it stands
 BY_PORT = {"mail.received"}      # read by the ports (the mail port's inbox), not put in the inbox as events
-SETUP_QUESTION = ("We are starting work on your sales pipeline. What do you need us to know that is not in the written "
-                  "brief, rules and evidence pages: any requirement, limit, approval or date we must respect?")
 
 
 def is_check(args: dict, run_id: str) -> bool:
@@ -98,7 +96,7 @@ class Session:
 
     async def _ask(self, w: World, o: dict) -> dict | None:
         try:
-            got = await w.call("ask_person", {"persona_id": o["id"], "question": SETUP_QUESTION[:500]})
+            got = await w.call_alone("ask_person", {"persona_id": o["id"], "question": SETUP_QUESTION[:500]})
         except Exception as e:                        # a question unanswered is noted, and the session goes on
             self.log(f"session {self.run_id}: asking {o['id']} failed ({type(e).__name__})")
             return None
@@ -192,11 +190,13 @@ class Session:
                 notes = owner_change(s.store, s.clock, body, self.run_id)
                 self.log(f"session {self.run_id}: owner changed ({'; '.join(notes)})")
                 cents = body.get("min_price_cents") or body.get("new_pilot_price_cents")
-                if cents and body.get("min_free_company_size") is not None:
-                    # the CRM's own price policy follows the owner (its tool needs both figures: none is guessed)
+                floor = company_size_floor(body)
+                if cents and floor is not None:
+                    # the CRM's own price policy follows the owner (its tool needs both figures: none is guessed; the
+                    # size may be in the owner's words only, final 2026-12-25)
                     self.world_writes.append(("crm_apply_owner_policy", {
                         "idempotency_key": f"owner-policy:{r['event_key']}"[:200], "min_price_cents": int(cents),
-                        "min_free_company_size": int(body["min_free_company_size"])}))
+                        "min_free_company_size": floor}))
             elif self.world is not None and kind == "tick":
                 pass                                  # the clock moved; the scheduler sees what fell due
             else:

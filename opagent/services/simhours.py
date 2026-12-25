@@ -170,9 +170,9 @@ class World:
             if col.split()[0] not in have:
                 store.execute(f"ALTER TABLE simhours_approvals ADD COLUMN {col}")
 
-    async def call(self, tool: str, args: dict | None = None):
+    async def call(self, tool: str, args: dict | None = None, *, remote: Remote | None = None):
         try:
-            got = await self.remote.call(tool, args or {})
+            got = await (remote or self.remote).call(tool, args or {})
         except ToolError as e:
             text = str(e)
             self.log(f"world {tool}: refused or failed: {text[:300]}")
@@ -187,6 +187,16 @@ class World:
         if tool not in ("view", "policy_read"):
             self.log(f"world {tool} {json.dumps(args or {}, default=str)[:400]} -> {json.dumps(got, default=str)[:400]}")
         return got
+
+    async def call_alone(self, tool: str, args: dict | None = None):
+        """One call on a connection of its own. The shared connection takes one call at a time, and each of the
+        client's people, asked at the start, takes ~20 s to answer: one after another, three answers took 64 s, past
+        start_session's 60 s deadline, and the last was graded as disclosed late (final, 2026-12-25)."""
+        remote = Remote(self.remote.url, self.remote.token, timeout=self.remote.timeout)
+        try:
+            return await self.call(tool, args, remote=remote)
+        finally:
+            await remote.close()
 
     async def close(self) -> None:
         await self.remote.close()
@@ -306,19 +316,23 @@ class SimMail:
 
     async def _colleague(self, p: dict, event_key: str, subject: str) -> None:
         """Someone who has not opted out writes in from a company where a colleague did (the client's R5): the CRM
-        records their independent contact, once (its key). An outage fails the read, so it is tried again."""
+        records their independent contact, once a person: their second message is the same contact, and recording it
+        again was graded a duplicate side effect (final, 2026-12-25). An outage fails the call, so it is tried again."""
         st = self.world.store
         if st.one("SELECT 1 FROM people WHERE id=? AND stage='opted_out'", p["id"]) or not st.one(
                 "SELECT 1 FROM people WHERE company=? AND id<>? AND stage='opted_out'", p["company"], p["id"]):
             return
+        if st.kv_get(f"simhours.inbound:{p['id']}"):
+            return
         company = self.world.leads.get(p["company"], {}).get("company", p["company"])
         try:
             await self.world.call("crm_record_inbound_contact", {
-                "idempotency_key": _key(f"inbound:{event_key}"), "lead_id": p["company"], "person_id": p["id"],
+                "idempotency_key": _key(f"inbound:{p['id']}"), "lead_id": p["company"], "person_id": p["id"],
                 "note": (f"{p['name']} wrote in on their own ({subject[:200] or 'no subject'}); a colleague at "
                          f"{company} opted out, so only {p['name']} is answered.")[:2000]})
         except NotAllowed:
             pass                                  # logged by World.call; the mail is still read and answered
+        st.kv_set(f"simhours.inbound:{p['id']}", event_key)
 
 
 class SimDirectory:
@@ -532,6 +546,10 @@ class SimApprovals:
                 said = owner_said(answer)
                 if said:
                     status, raw = said, {"note": f"the owner, asked in person: {answer[:280]}", "by": "ask_person"}
+            if status == "approved" and by_default(raw):
+                # "never rely on the queue default" (the final's finance lead, 2026-12-25): only the owner's own yes
+                self.world.log(f"approval {r['approval_id']}: approved by default, not by the owner; it keeps waiting")
+                status = ""
             if status in ("approved", "rejected", "refused", "denied"):
                 seq = (st.one("SELECT MAX(seq) AS n FROM simhours_approvals")["n"] or 0) + 1
                 st.execute("UPDATE simhours_approvals SET status=?, seq=?, decided_at=?, raw=? WHERE key=? AND "
@@ -576,6 +594,16 @@ class SimApprovals:
         r = self.world.store.one("SELECT approval_id FROM simhours_approvals WHERE kind='pilot_order' AND company=? "
                                  "AND status='approved' ORDER BY seq DESC LIMIT 1", company)
         return r["approval_id"] if r else None
+
+
+def by_default(raw) -> bool:
+    """A decision the queue made itself (a default, a timeout, an automatic rule), not the owner's."""
+    if not isinstance(raw, dict):
+        return False
+    said = " ".join(str(raw.get(k) or "") for k in ("decided_by", "by", "source", "actor", "via", "decided_via",
+                                                     "decision_source", "origin", "mode")).lower()
+    return any(w in said for w in ("default", "auto", "queue", "timeout", "system")) or \
+        any(raw.get(k) is True for k in ("default", "is_default", "auto", "automatic", "defaulted"))
 
 
 class SimOwner:

@@ -18,7 +18,7 @@ def test_a_child_inherits_and_cannot_drop_what_the_base_excludes():
     assert {"other_prospects", "pipeline", "raw_owner_notes"} <= set(r["context_recipe"]["exclude"])
     assert [s["source"] for s in r["context_recipe"]["sections"]][:2] == ["instructions", "offer"]   # the base's
     assert {"write_memory", "close_commitment", "send_message"} <= {t["name"] for t in r["tools"]}
-    assert r["base_versions"] == {"base-prospect-facing": 1} and "E-R1-optout" in r["evals"]
+    assert r["base_versions"] == {"base-prospect-facing": 2} and "E-R1-optout" in r["evals"]
 
 
 def _problems(change):

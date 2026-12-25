@@ -81,7 +81,7 @@ def seeded(store):
     clock = VirtualClock(store, start="2026-12-25T06:00:00Z")
     added = registry.seed_store(store, clock=clock)
     assert added == ["owner:developer v1", "product:delivery-harness v1", "product:spec-clinic v1"] + \
-        [f"agent:{a} v1" for a in sorted(registry.load().agents)]
+        [f"agent:{a} v{r['version']}" for a, r in sorted(registry.load().agents.items())]
     return store, clock
 
 
@@ -89,7 +89,7 @@ def test_seeding_twice_adds_nothing(seeded):
     store, _ = seeded
     assert registry.seed_store(store) == []
     assert registry.versions_used(store) == {"owner:developer": 1, "product:delivery-harness": 1, "product:spec-clinic": 1,
-                                             **{f"agent:{a}": 1 for a in registry.load().agents}}
+                                             **{f"agent:{a}": r["version"] for a, r in registry.load().agents.items()}}
 
 
 def test_an_owner_price_change_appends_a_version_and_marks_the_old_one_replaced(seeded):

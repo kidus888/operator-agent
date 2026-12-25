@@ -426,3 +426,51 @@ def test_the_lead_sends_the_owner_one_report_and_one_question_a_run(tmp_path, fa
     assert "one report a run" in out["turns"][1]["results"][0]["reasons"][0]
     assert len(s.store.all("SELECT 1 FROM outbox WHERE kind='notify_owner' AND key LIKE 'report:%'")) == 1
     assert len(s.store.all("SELECT 1 FROM outbox WHERE kind='ask_owner'")) == 1
+
+
+def test_a_reply_that_ends_with_only_a_note_is_told_to_answer(tmp_path, fake_models):
+    # Found in the final's first attempt (2026-12-25): asked what a pilot costs, the agent wrote a memory note and
+    # ended; the person was never answered.
+    calls = []
+
+    def note_only(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            return {"note": "", "actions": [{"tool": "write_memory", "args": {
+                "key": "asked_price", "value": "asked what a pilot costs", "about": "person"}}], "done": True}
+        assert "this task is not finished until you use forget_person or send_message or set_status" in user
+        return {"note": "They said no.", "actions": [{"tool": "set_status", "args": {
+            "status": "declined", "why": "they said no in writing"}}], "done": True}
+    models, _ = fake_models(note_only)
+    s = System(tmp_path, models)
+    _qualified(s)
+    result = s.go(s.executor.run("conversation", "p-dana", {"kind": "reply.received", "key": "reply:p-dana:1"}))
+    assert result["state"] == "done" and len(calls) == 2
+    assert s.people.get("p-dana")["stage"] == "declined"
+
+
+def test_a_tool_refused_for_something_fixable_is_not_finished_until_it_is_redone(tmp_path, fake_models):
+    # Found in the final's first attempt (2026-12-25): a reply refused for evidence ids in its text, then a turn with
+    # nothing in it, and the reply was dropped although the person had been sent nothing.
+    calls = []
+
+    def giving_up(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            return {"note": "", "actions": [{"tool": "set_status", "args": {"status": "pilot_agreed",
+                                                                            "why": "they agreed in writing"}},
+                                            {"tool": "send_message", "args": {
+                                                "message_kind": "reply", "subject": "Re: hello", "product":
+                                                "delivery-harness", "template": "reply", "claims": [],
+                                                "body": "C-rules-traced shows it.\n\nSales assistant"}}]}
+        if len(calls) == 2:
+            return {"note": "", "actions": [], "done": True}
+        return {"note": "", "actions": [], "done": True}
+    models, _ = fake_models(giving_up)
+    s = System(tmp_path, models)
+    _qualified(s)
+    s.people.update("p-dana", last_inbound_at=s.clock.iso())                  # as the inbox does: she wrote to us
+    s.go(s.executor.run("conversation", "p-dana", {"kind": "reply.received", "key": "reply:p-dana:1"}))
+    # reminded on every turn left: a model that never rewrites it runs out of turns, never ends early
+    assert len(calls) == 5 and "internal id C-rules-traced in the body" in calls[1]
+    assert all("this task is not finished until you use send_message" in u for u in calls[2:])

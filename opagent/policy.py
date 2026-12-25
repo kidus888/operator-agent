@@ -112,6 +112,7 @@ class Facts:
     promises: dict[str, str] = field(default_factory=dict)   # our open commitments to this person: key -> due_at
     killed: str | None = None
     handed_with: bool = False                  # handed to the owner because of the very message this answers
+    company_size: int | None = None            # the person's company's headcount, as the CRM gave it
 
 
 @dataclass
@@ -344,6 +345,14 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
     if rid and action.kind in CONTACT and f.person and any(r in f.person.role.lower() for r in roles):
         raise_to("approve", rid, f"a message to a {f.person.role} waits for the owner")
         needs = "message_to_role" if needs in (None, "new_message_template") else needs   # the owner's, not the stand-in's
+
+    rid, prm = rule(owner, "approve_below_company_size", "")
+    floor = prm.get("approve_below_company_size")
+    if rid and floor and action.kind in (*CONTACT, "order_pilot") and f.company_size is not None \
+            and f.company_size < int(floor):
+        raise_to("approve", rid, f"the company has {f.company_size} people, under {floor}: the owner approves each "
+                                 "contact and order in writing")
+        needs = "pilot_order" if action.kind == "order_pilot" else "small_company"     # an order's approval goes with it
 
     if problems:
         d = _never(rules + [r for r, _, _ in problems], [f"{r}: {why}" for r, why, _ in problems],

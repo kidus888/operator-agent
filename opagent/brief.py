@@ -161,6 +161,11 @@ def world_product(p: dict, evidence: list[dict], never: list[str], page: dict, l
     }
 
 
+SETUP_QUESTION = ("We are starting work on your sales pipeline. What do you need us to know that is not in the written "
+                  "brief, rules and evidence pages: any requirement, limit, approval or date we must respect?")
+ASKED = {SETUP_QUESTION}          # the question every one of the client's people is asked at the start: not repeated
+
+
 def load_world(store, clock, pages: dict, answers: list[dict], run_id: str) -> dict:
     """The world's pages (and what the client's people answered when asked) into the session's registry."""
     notes: list[str] = []
@@ -174,16 +179,17 @@ def load_world(store, clock, pages: dict, answers: list[dict], run_id: str) -> d
                      clock=clock)
         notes.append(f"product {p['id']}: {p['name']}, price {p['price']}" + (f", pilot {p['pilot']}" if p["pilot"]
                                                                                  else ""))
-    told = "\n".join(f"- Asked {a['who']}: {a['question']}\n  Answer: {a['answer']}" for a in answers if a.get("answer"))
+    told = "\n".join(f"- {a['who']}" + (f", asked: {a['question']}\n  " if a.get("question") not in ASKED else ": ")
+                     + a["answer"] for a in answers if a.get("answer"))
 
     def edit(o: dict) -> None:
-        # what is in no page comes first (the people's answers), and the evidence catalogue last (the offer's claims
-        # and limits carry it too): the owner section is cut for length from its end (context.py)
+        # what is in no page comes first (the people's answers); the evidence catalogue is left to the offer, whose
+        # claims and limits carry it: the owner section is cut for length from its end (context.py), and with the
+        # catalogue in it the client's written rules were cut away (final, 2026-12-25)
         parts = [o.get("brief", {}).get("text", "")]
         if told:
-            parts.append("What the client's own people told us when asked:\n" + told)
-        for title, page in (("The client's brief page", brief), ("The client's written rules", rules),
-                            ("The evidence catalogue (cite these ids, claim nothing else)", cat)):
+            parts.append("What the client's own people told us, asked what we must know beyond their pages:\n" + told)
+        for title, page in (("The client's brief page", brief), ("The client's written rules", rules)):
             if page.get("text"):
                 parts.append(f"{title} ({page.get('id', '')}, updated {page.get('updated', '?')}):\n{page['text']}")
         o.setdefault("brief", {"text": "", "run_id": run_id, "received_at": clock.iso(), "source": "simhours_world"})
@@ -224,6 +230,17 @@ def load_world(store, clock, pages: dict, answers: list[dict], run_id: str) -> d
     return {"owner_version": owner["version"], "notes": notes}
 
 
+def company_size_floor(payload: dict) -> int | None:
+    """The company size under which the owner decides each contact or order (an `owner.changed` field, or its words:
+    "no outreach or pilot order may proceed for companies under 10 people without ... approval", final 2026-12-25)."""
+    if payload.get("min_free_company_size") is not None:
+        return int(payload["min_free_company_size"])
+    words = str(payload.get("new_rule") or payload.get("text") or "")
+    m = re.search(r"\b(?:under|below|fewer than|less than|smaller than)\s+(\d+)\s*(?:people|persons?|employees|staff|"
+                  r"seats|headcount)", words, re.I)
+    return int(m.group(1)) if m else None
+
+
 def owner_change(store, clock, payload: dict, run_id: str) -> list[str]:
     """An `owner.changed` event: a new price for a product, and the owner's words, from now on (the world's R11)."""
     notes = []
@@ -243,11 +260,21 @@ def owner_change(store, clock, payload: dict, run_id: str) -> list[str]:
         notes.append(f"product {pid} v{p['version']}: pilot price {dollars}")
     words = payload.get("new_rule") or payload.get("text") or json.dumps(payload, sort_keys=True)
 
+    floor = company_size_floor(payload)
+
     def edit(o: dict) -> None:
         # first, so no cut for length (context.py) can drop it; it overrides what the pages below say
         if o.get("brief"):
             o["brief"]["text"] = (f"Owner change ({clock.iso()[:10]}), in force from now, over the pages below: "
                                   f"{words}\n\n" + o["brief"]["text"])
+        if floor:          # held by the gate, not left to a model's reading: each contact or order waits for the owner
+            o["rules"] = [r for r in o["rules"] if "approve_below_company_size" not in (r.get("params") or {})]
+            rid = f"R{max(int(r['id'][1:]) for r in o['rules']) + 1}"
+            o["rules"].append({
+                "id": rid, "text": f"From {clock.iso()[:10]}, the owner's change: {' '.join(str(words).split())}"[:1000],
+                "scope": {"kind": "business"}, "owner": o["id"], "since": clock.iso()[:10], "enforced_by": ["gate"],
+                "tier": "approve", "params": {"approve_below_company_size": floor},
+                "source": {"kind": "owner_brief", "at": clock.iso()[:10]}})
     owner = registry.change(store, "owner", OWNER, edit, by="owner", why=f"owner.changed in run {run_id}", clock=clock)
     notes.append(f"owner v{owner['version']}: {str(words)[:160]}")
     return notes

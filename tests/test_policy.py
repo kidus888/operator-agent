@@ -295,6 +295,21 @@ def test_an_order_at_the_price_in_force_goes_with_notice_when_the_owner_decides_
     assert decide(order(), PILOT, facts(owner=owner_deciding_only_exceptions(), pilots_open=1)).tier == "never"
 
 
+
+def test_a_small_company_waits_for_the_owner_once_the_owner_says_so():
+    # The final's owner change (2026-12-25): "no outreach or pilot order may proceed for companies under 10 people
+    # without explicit written approval from the owner".
+    o = owner_deciding_only_exceptions()
+    o["rules"].append({"id": "R15", "text": "Companies under 10 people: the owner approves each contact and order.",
+                       "scope": {"kind": "business"}, "owner": o["id"], "since": "2026-12-28", "enforced_by": ["gate"],
+                       "tier": "approve", "params": {"approve_below_company_size": 10},
+                       "source": {"kind": "owner_brief", "at": "2026-12-28"}})
+    small = decide(order(), PILOT, facts(owner=o, company_size=8))
+    assert (small.tier, small.needs, small.may_run()) == ("approve", "pilot_order", False) and "R15" in small.rules
+    assert "8 people, under 10" in small.reason
+    assert decide(order(), PILOT, facts(owner=o, company_size=40)).tier == "act_notify"
+    assert decide(order(), PILOT, facts(owner=o)).tier == "act_notify"            # a size not known is not guessed
+
 def test_a_pilot_for_a_product_without_one_is_refused():
     refused(decide(order(product="spec-clinic"), PILOT, facts()), "R8")
 

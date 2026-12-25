@@ -234,3 +234,36 @@ def test_a_model_reported_down_with_a_400_hands_its_calls_to_a_backup(monkeypatc
     assert len(hits) == 2 and "backup super" in run.model      # two misses on the downed model, then the backup answered
     # a plain bad request is still a refusal: no backup, no retry loop
     assert not llm.service_down('{"detail": "Unknown parameter: foo"}')
+
+
+def test_a_key_refused_by_one_service_hands_the_call_to_the_next_model(monkeypatch):
+    # Found in the final's first attempt (2026-12-25): OpenRouter answered "401: API key expired" and the chain stopped
+    # there, before the next provider's model; the run failed.
+    monkeypatch.setenv("NOPE", "k")
+    cfg = {"providers": {"p": {"base_url": "http://x", "key_env": "NOPE"}},
+           "models": {"large": {"provider": "p", "id": "big", "backup": ["b1", "b2"]}, "b1": {"provider": "p", "id": "expired"},
+                      "b2": {"provider": "p", "id": "last"}},
+           "routes": {"implement": {"model": "large"}}}
+    calls = []
+
+    async def fake(m, system, user, max_tokens, temperature):
+        calls.append(m["id"])
+        if m["id"] == "big":
+            raise RuntimeError("model http 503: Service Unavailable")
+        if m["id"] == "expired":
+            raise llm.Refused('model http 401: {"error":{"message":"API key expired.","code":401}}')
+        return "answer", {"prompt_tokens": 1, "completion_tokens": 1}, "stop"
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(llm, "stream_chat", fake)
+    monkeypatch.setattr(llm.asyncio, "sleep", no_wait)
+    monkeypatch.setattr(llm, "_DOWN", {})
+    models = llm.Models(cfg, killed=lambda: False)
+    assert asyncio.run(models.chat("implement", Run(), "s", "u")) == "answer"
+    assert calls == ["big", "big", "expired", "last"]
+    calls.clear()
+    llm._DOWN["big"] = 0
+    asyncio.run(models.chat("implement", Run(), "s", "u"))
+    assert calls == ["big", "big", "last"]                      # the refused key is passed over for a while
