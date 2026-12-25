@@ -49,7 +49,10 @@ class Refused(Exception):
 
 
 # Words in a 4xx answer that mean the model is down, not that the request was wrong: a backup can answer instead.
-DOWN_WORDS = ("degraded", "cannot be invoked", "temporarily unavailable", "no endpoints", "overloaded")
+# "not found for account": NVIDIA took a hosted model away (2026-12-25, the `large` route's model), so it is gone for
+# this key, not a bad request: the next model must answer instead.
+DOWN_WORDS = ("degraded", "cannot be invoked", "temporarily unavailable", "no endpoints", "overloaded",
+              "not found for account")
 
 
 def service_down(detail: str) -> bool:
@@ -64,7 +67,7 @@ async def stream_chat(m: dict, system: str, user: str, max_tokens: int, temperat
     if not str(m.get("key") or "").strip():      # retrying cannot help: say so at once
         raise Refused(f"no API key for {m['id']} (is .env loaded, or SIMHOURS_MODEL_API_KEY set?)")
     text, usage, finish = [], {}, ""
-    async with httpx2.AsyncClient(timeout=httpx2.Timeout(180, connect=15)) as http:      # 180 s is the longest silence allowed between chunks
+    async with httpx2.AsyncClient(timeout=httpx2.Timeout(SILENCE_S, connect=15)) as http:    # the longest silence between chunks
         async with http.stream("POST", m["base_url"].rstrip("/") + "/chat/completions", headers={"Authorization": f"Bearer {m['key']}"}, json=body) as r:
             if r.status_code != 200:
                 whole = (await r.aread()).decode(errors="replace")
@@ -97,6 +100,15 @@ _NO_PARAMS: set[str] = set()          # model ids whose service refused our mode
 _DOWN: dict[str, float] = {}          # model id -> until when (monotonic) calls go straight to its backup
 DOWN_FOR = 900                        # seconds a model that stopped answering is passed over
 MISSES_BEFORE_BACKUP = 2              # failed tries in a row (silence, 5xx, 410, 429, no connection) before the backup
+SILENCE_S = 180.0                     # the longest silence allowed between a streamed answer's chunks
+
+
+def answer_quickly() -> None:
+    """For a client that waits on each answer (Sim Hours gives a delivery 120 s): a model silent for 40 s is not
+    answering, and its backup is tried after that one miss (practice, 2026-12-25: a silent call held a delivery
+    171 s)."""
+    global SILENCE_S, MISSES_BEFORE_BACKUP
+    SILENCE_S, MISSES_BEFORE_BACKUP = 40.0, 1
 
 
 def catalog(base_url: str, key: str) -> dict | None:

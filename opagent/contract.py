@@ -126,7 +126,10 @@ class Contract:
         args = json.loads(row["args"] or "{}")
         h = self.handler(row["tool"] or "")
         idem = None
-        if h is None and row["kind"] in TAKEN:      # a webhook or a probe this contract has no handler for
+        if h is None and row["kind"] == "webhook" and getattr(self, "on_webhook", None):
+            await self.on_webhook(row["run_id"], args, row["message_id"])        # kept before its args are dropped
+            out = {"output": TAKEN["webhook"]}
+        elif h is None and row["kind"] in TAKEN:    # a webhook or a probe this contract has no handler for
             out = {"output": TAKEN[row["kind"]]}
         elif h is None:
             out = _error("unknown_tool", f"no tool {row['tool']!r} in {self.id}@{self.version}")
@@ -216,7 +219,7 @@ def contract_check(store) -> Contract:
 
 def _operator(store) -> Contract:
     from .operator import operator_contract
-    return operator_contract(store)
+    return operator_contract(store, ports="world")     # the relay's sessions act in their run's world (T13)
 
 
 CONTRACTS = {"contract-check": contract_check, "operator": _operator}

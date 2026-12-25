@@ -568,6 +568,9 @@ class Executor:
                      address_sources=sources or [], flagged_events=flagged, clean_approvals=clean, approval=approval,
                      pilots_open=pilots_open, pilot_free_at=pilot_free_at, killed=self.spend.killed(),
                      their_words=theirs,
+                     handed_with=bool(row) and row["stage"] == "handed_to_owner" and bool(action.derived_from) and bool(
+                         self.store.one("SELECT 1 FROM outbox WHERE key IN (%s)" % ",".join("?" * len(action.derived_from)),
+                                        *[f"handoff:{row['id']}:{e}" for e in action.derived_from])),
                      promises={c["key"]: c["due_at"] for c in self.store.all(
                          "SELECT key, due_at FROM commitments WHERE subject=? AND by='us' AND status='open' ORDER BY id",
                          row["id"])} if row else {})

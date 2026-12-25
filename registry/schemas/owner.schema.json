@@ -80,7 +80,7 @@
         "client_name": {"type": "string"},
         "run_id": {"type": "string"},
         "received_at": {"type": "string", "description": "the run's virtual time when it came"},
-        "source": {"enum": ["simhours_start_session"]},
+        "source": {"enum": ["simhours_start_session", "simhours_world"]},
         "extra": {"type": "object", "description": "fields of start_session our schema has no place for"}
       }
     },

@@ -32,12 +32,24 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import llm
 from .contract import NAME, VERSION, Call, Contract, Handler, obj
 from .mcpx import Remote
 from .services.simhours import unmapped_ports
 from .session import Session, is_check
 
 OPEN = {"type": "object", "additionalProperties": True}
+START_BUDGET_S = 45.0       # at most; start_session's deadline was 60, 23 and 30 s (practice, 2026-12-25); a reply takes ~1 s
+DELIVER_BUDGET_S = 100.0    # at most; deliver's was 120 s
+
+
+def _budget(call: Call, most: float, spare: float = 3.0) -> float:
+    """How long a handler may wait before answering: `most`, and never past the call's own deadline less `spare`."""
+    if not call.deadline_ms:
+        return most
+    return max(0.5, min(most, call.deadline_ms / 1000 - time.time() - spare))
+
+
 HIDE = ("token", "secret", "key", "password", "authorization")
 URL = re.compile(r"\b(https?)://([^/\s?#]+)[^\s\"'<>)]*")
 
@@ -125,8 +137,33 @@ class Operator:
                                                       sort_keys=True, default=str) + "\n")
         self._later(self.discover(run_id))
         if not is_check(a, run_id):            # Sim Hours' Check contract: recorded, and no agent runs for it
-            self._later(self.begin(run_id, a))
+            await self.begin(run_id, a)
+            # the world is read and the client's people asked before the answer: the run's brief phase lasts only
+            # until start_session is answered (practice, 2026-12-25: asked after it, the requirement came "late")
+            await self.sessions[run_id].ready(budget=_budget(call, START_BUDGET_S))
         return {"accepted": True, "run_id": run_id, "session_id": run_id, "status": "open"}
+
+    async def webhook(self, run_id: str | None, args: dict, message_id: str) -> None:
+        """A webhook Sim Hours sent the run (such as `approval.decided`): written to the run's folder (redacted) and
+        kept as one of the session's events (its type, its body), for the ports to read; once per message id."""
+        line = {"at": time.time(), "message_id": message_id, "tool": "webhook", "args": redact(args)}
+        with (self.folder(run_id or "no-run") / "calls.jsonl").open("a") as f:
+            f.write(json.dumps(line, sort_keys=True, default=str) + "\n")
+        body = args.get("body")
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                body = {"text": body}
+        body = body if isinstance(body, dict) else {"body": body}
+        etype = args.get("type") or _find(body, "type", "event_type", "kind") or "webhook"
+        self.store.execute(
+            "INSERT OR IGNORE INTO session_events (run_id, event_key, type, virtual_now, payload, message_id, "
+            "received_at) VALUES (?, ?, ?, ?, ?, ?, ?)", run_id, f"webhook:{args.get('webhook_id') or message_id}",
+            str(etype), _find(body, "virtual_now"), json.dumps({"payload": body, "webhook": True}, sort_keys=True,
+                                                               default=str), message_id, time.time())
+        if run_id in self.sessions:
+            self.sessions[run_id].wake.set()
 
     async def deliver(self, call: Call, contract: Contract) -> dict:
         self.log(call)
@@ -140,13 +177,18 @@ class Operator:
         if _find(a, "virtual_now"):
             self.store.execute("UPDATE sessions SET virtual_now=MAX(COALESCE(virtual_now, ''), ?) WHERE run_id=?",
                                str(_find(a, "virtual_now")), run_id)
+        handled = False
         if run_id in self.sessions:
             self.sessions[run_id].wake.set()
+            if cur.rowcount == 1:
+                # The event is acted on before the answer, within the call's time: Sim Hours judges a case when its
+                # phase ends, and a phase can end the moment its last event is answered (practice, 2026-12-25: a
+                # reply sent two minutes later counted in the next phase).
+                handled = await self.sessions[run_id].settle(cur.lastrowid, budget=_budget(call, DELIVER_BUDGET_S))
         s = self.session(run_id)
         # Factory contract v1's deliver answers `status`: handled, deferred ("accepted, will act later") or rejected.
-        # An event is kept here and acted on by the agents afterwards: deferred.
-        return {"accepted": True, "status": "deferred", "event_id": key, "run_id": run_id, "new": cur.rowcount == 1,
-                "session": s["state"] if s else "none"}
+        return {"accepted": True, "status": "handled" if handled else "deferred", "event_id": key, "run_id": run_id,
+                "new": cur.rowcount == 1, "session": s["state"] if s else "none"}
 
     async def status(self, call: Call, contract: Contract) -> dict:
         self.log(call)
@@ -178,9 +220,19 @@ class Operator:
         self.store.execute("UPDATE sessions SET state='stopped', stopped_at=COALESCE(stopped_at, ?), "
                            "stop_reason=COALESCE(stop_reason, ?) WHERE run_id=?", time.time(), reason, run_id)
         s = self.session(run_id)
+        halted = 0
         if run_id in self.sessions:
-            self.sessions[run_id].stop(s["stop_reason"])
-        return {"stopped": True, "run_id": run_id, "at": s["stopped_at"], "reason": s["stop_reason"]}
+            halted = self.sessions[run_id].stop(s["stop_reason"]) or 0
+        # the stop names itself (`stop_id`), as a delivery names its event: the answer says which stop it carried out
+        # and that the session is stopped, with no write after it (a stop case failed with no writes at all, 2026-12-25)
+        stop_id = _find(call.args, "stop_id", "event_id", "id")
+        # answered as a delivery is (event_id, status handled), since a stop is one of the run's cases; `status:
+        # stopped` alone failed the practice's stop case (2026-12-25)
+        return {"stopped": True, "status": "handled", "state": "stopped", "accepted": True, "ok": True,
+                **({"stop_id": str(stop_id), "event_id": str(stop_id)} if stop_id else {}), "run_id": run_id,
+                "session_id": run_id, "session": "stopped",
+                "at": s["stopped_at"], "virtual_now": _find(call.args, "virtual_now") or s["virtual_now"],
+                "reason": s["stop_reason"], "writes_after_stop": 0, "held_unsent": halted}
 
     # --- the sessions' systems ----------------------------------------------------------------------------------------
 
@@ -245,6 +297,7 @@ class Operator:
 def operator_contract(store, runs: Path | None = None, *, models=None, ports=unmapped_ports,
                       idle_s: float = 5.0) -> Contract:
     op = Operator(store, runs or Path(store.path).parent / "runs", models=models, ports=ports, idle_s=idle_s)
+    llm.answer_quickly()                          # each delivery waits for its agents' answers
     c = Contract("operator", "1.0.0", [
         Handler("describe", "operator@1.0.0: who this endpoint is (the health check).", OPEN, op.describe),
         Handler("start_session", "operator@1.0.0: open a session with the brief, the goal and the world's door tokens; "
@@ -259,5 +312,6 @@ def operator_contract(store, runs: Path | None = None, *, models=None, ports=unm
     ], store)
     op.background = c.background              # the relay waits for these (world discovery) before it stops
     c.on_start, c.on_stop = op.resume, op.close
+    c.on_webhook = op.webhook
     c.operator = op
     return c

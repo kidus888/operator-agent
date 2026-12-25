@@ -8,12 +8,24 @@
   "additionalProperties": false,
   "$defs": {
     "source": {
-      "type": "object", "required": ["repo", "commit", "path"], "additionalProperties": false,
-      "properties": {
-        "repo": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", "description": "owner/name on GitHub"},
-        "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
-        "path": {"type": "string", "minLength": 1, "description": "a file, or a folder ending in /"},
-        "anchor": {"type": "string", "description": "where in the file, e.g. 'claim 21' or 'Known gaps'"}
+      "if": {"type": "object", "required": ["world_page"]},
+      "then": {
+        "type": "object", "required": ["world_page"], "additionalProperties": false,
+        "description": "a page of the Sim Hours world a session read (its client's policy pages; T13)",
+        "properties": {
+          "world_page": {"type": "string", "minLength": 1},
+          "updated": {"type": "string"},
+          "world_ref": {"type": "string", "description": "the world's own id for this evidence"}
+        }
+      },
+      "else": {
+        "type": "object", "required": ["repo", "commit", "path"], "additionalProperties": false,
+        "properties": {
+          "repo": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", "description": "owner/name on GitHub"},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+          "path": {"type": "string", "minLength": 1, "description": "a file, or a folder ending in /"},
+          "anchor": {"type": "string", "description": "where in the file, e.g. 'claim 21' or 'Known gaps'"}
+        }
       }
     },
     "lineage": {
@@ -93,7 +105,7 @@
     "delivery_channel": {
       "type": "object", "required": ["kind", "settings"], "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["factory_contract_v1", "owner_calendar"], "description": "a generic channel kind the code implements; a product names one, never code"},
+        "kind": {"enum": ["factory_contract_v1", "owner_calendar", "simhours_crm"], "description": "a generic channel kind the code implements; a product names one, never code"},
         "settings": {"type": "object"}
       }
     },

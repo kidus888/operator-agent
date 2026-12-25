@@ -277,6 +277,24 @@ def test_a_pilot_order_outside_the_offer_or_capacity_is_refused(act, f, why):
     assert why in d.reason
 
 
+def owner_deciding_only_exceptions():
+    """An owner like a Sim Hours client's: no approval for an order at the price in force (practice, 2026-12-25)."""
+    o = copy.deepcopy(OWNER)
+    o["approves"] = []
+    for r in o["rules"]:
+        if r["id"] == "R8":
+            r["params"]["at_price_in_force"] = "act_notify"
+            r["scope"] = {"kind": "business"}
+    return o
+
+
+def test_an_order_at_the_price_in_force_goes_with_notice_when_the_owner_decides_only_exceptions():
+    d = decide(order(), PILOT, facts(owner=owner_deciding_only_exceptions()))
+    assert d.tier == "act_notify" and d.needs is None and "R8" in d.rules and "exceptions" in d.reason
+    refused(decide(order(price=210), PILOT, facts(owner=owner_deciding_only_exceptions())), "R8")
+    assert decide(order(), PILOT, facts(owner=owner_deciding_only_exceptions(), pilots_open=1)).tier == "never"
+
+
 def test_a_pilot_for_a_product_without_one_is_refused():
     refused(decide(order(product="spec-clinic"), PILOT, facts()), "R8")
 
@@ -335,3 +353,25 @@ def test_an_action_built_from_a_flagged_message_waits_for_the_owner():
     d = decide(message(kind="reply", actor="conversation", template=None, derived_from=["ev-7"]), CONVERSATION,
                facts(person=person(**REPLIED), flagged_events={"ev-7"}))
     assert d.tier == "approve" and "R14" in d.rules and not d.may_run()
+
+
+def test_a_person_handed_to_the_owner_hears_only_the_answer_to_the_message_that_handed_them_over():
+    them = person(status="handed_to_owner", last_inbound_at=NOW)
+    later = decide(message(actor="conversation", kind="reply", derived_from=["e-1"]), CONVERSATION, facts(person=them))
+    assert later.tier == "approve" and later.needs == "handed_to_owner"
+    same = decide(message(actor="conversation", kind="reply", derived_from=["e-1"]), CONVERSATION,
+                  facts(person=them, handed_with=True))
+    assert (same.tier, same.needs) == ("act_notify", None)
+
+
+def test_an_owner_who_trusts_every_message_lets_an_agent_without_a_ladder_send_with_notice():
+    pilot = {"id": "pilot", "version": 1, "tools": [{"name": "send_message", "tier": "approve"}]}
+    update = message(actor="pilot", kind="reply", template="pilot-update", claims=[], body="Your pilot order is live.")
+    them = person(status="replied", last_inbound_at=NOW, pilot=True)
+    assert decide(update, pilot, facts(person=them)).tier == "approve"             # the default owner: R7 is outreach's
+    o = copy.deepcopy(OWNER)
+    for r in o["rules"]:
+        if r["id"] == "R7":
+            r["scope"], r["params"] = {"kind": "business"}, {"after_clean_approvals": 0, "then": "act_notify"}
+    d = decide(update, pilot, facts(owner=o, person=them))
+    assert d.tier == "act_notify" and "R7" in d.rules, d

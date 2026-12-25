@@ -51,6 +51,9 @@ def no_real_models(monkeypatch):
                "routes": {"small": {"model": "small"}, "large": {"model": "small"}, "large_fast": {"model": "small"}}}
         return llm.Models(cfg, killed=killed)
     monkeypatch.setattr(system, "real_models", keyless)
+    # the operator contract makes model calls answer quickly (llm.answer_quickly): undone after each test
+    monkeypatch.setattr(llm, "SILENCE_S", llm.SILENCE_S)
+    monkeypatch.setattr(llm, "MISSES_BEFORE_BACKUP", llm.MISSES_BEFORE_BACKUP)
 
 
 @pytest.fixture

@@ -17,9 +17,12 @@ Order:
    A breach makes the action `never`. It is `fixable` when the agent can rewrite it (a figure, a claim id, the
    signature, a time); otherwise the action stops.
 3. **Tier.** The tool's tier from the agent record, raised by the rules and never lowered, except by the trust ladder:
-   - R5: a message stating a price, a discount or a term always waits for the owner and never earns trust;
-   - R7: a template waits until the owner approved it 3 times in a row without an edit, then sends with notice;
-   - R8: a pilot order always waits for the owner;
+   - R5: a message stating a price, a discount or a term always waits for the owner and never earns trust, when the
+     owner's entry lists such messages among what they approve (`approves`; a Sim Hours client's rules may not);
+   - R7: a template waits until the owner approved it 3 times in a row without an edit, then sends with notice (the
+     owner's R7 sets the count; 0 means the owner trusts their assistant's messages from the start);
+   - R8: a pilot order waits for the owner, unless the owner's R8 lets an order at the price in force go with notice
+    (`at_price_in_force: act_notify`, and no pilot_order among what they approve);
    - R9: a booked call is told to the owner;
    - R11: forgetting is carried out and told;
    - R14: anything built from a flagged message waits for the owner;
@@ -108,6 +111,7 @@ class Facts:
     their_words: str = ""                      # what the person wrote to us and the directory says of them (R6)
     promises: dict[str, str] = field(default_factory=dict)   # our open commitments to this person: key -> due_at
     killed: str | None = None
+    handed_with: bool = False                  # handed to the owner because of the very message this answers
 
 
 @dataclass
@@ -252,17 +256,21 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         elif action.claims or C.figures(action.body):
             problems.append((r6, "a message with claims or figures must name its product", True))
         found = C.terms(action.body)
-        if found:
+        if found and any(a.get("what") == "price_or_discount_message" for a in owner.get("approves", [])):
             r5, _ = rule(owner, "figures_must_match", "R5")
             raise_to("approve", r5, f"states a price or terms ({', '.join(dict.fromkeys(found))}): always waits for "
                                     "the owner")
             needs = "price_or_discount_message"
-        elif tool.get("trust") and tool["tier"] == "approve":
+        elif tool["tier"] == "approve" and (tool.get("trust") or (
+                applies(owner, "after_clean_approvals", actor["id"], action.product)
+                and rule(owner, "after_clean_approvals", "R7")[1].get("after_clean_approvals") == 0)):
+            # a tool with no trust ladder of its own sends with notice only when the owner trusts every message from
+            # the start (their R7 at 0 for the whole business: a Sim Hours client's owner, 2026-12-25)
             r7, prm = rule(owner, "after_clean_approvals", "R7")
             if not applies(owner, "after_clean_approvals", actor["id"], action.product) and isinstance(tool["trust"], dict):
                 prm = tool["trust"]
             n = prm.get("after_clean_approvals")
-            if n and action.template and f.clean_approvals >= n:
+            if n == 0 or (n and action.template and f.clean_approvals >= n):     # 0: the owner trusts it from the start
                 tier = prm.get("then", "act_notify")
                 rules.append(r7)
                 reasons.append(f"{r7}: template {action.template} trusted after {n} clean approvals: sends with notice")
@@ -289,7 +297,7 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
             raise_to("act_notify", r9, "inside the owner's hours: booked and told")
 
     elif action.kind == "order_pilot":
-        r8, _ = rule(owner, "capacity_from", "R8")
+        r8, p8 = rule(owner, "capacity_from", "R8")
         product = f.products.get(action.product or "")
         pilot = (product or {}).get("offer", {}).get("pilot")
         o = action.order or {}
@@ -306,8 +314,16 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
                 problems.append((r8, f"capacity: {f.pilots_open} pilot(s) in flight, at most "
                                      f"{product['capacity']['at_once']} at once{until}", False))
                 capacity_full = True
-        raise_to("approve", r8, "every pilot order waits for the owner")
-        needs = "pilot_order"
+        if p8.get("at_price_in_force") == "act_notify" and not any(
+                a.get("what") == "pilot_order" for a in owner.get("approves", [])):
+            # the owner decides only exceptions: an order at the price in force, within capacity, is placed and told
+            # (a Sim Hours client's owner, 2026-12-25: "An order at the price in force does not need my approval")
+            tier = "act_notify"
+            rules.append(r8)
+            reasons.append(f"{r8}: an order at the price in force: the owner decides only exceptions; placed and told")
+        else:
+            raise_to("approve", r8, "every pilot order waits for the owner")
+            needs = "pilot_order"
 
     elif action.kind == "forget_person":
         r11, _ = rule(owner, "within_business_days", "R11")
@@ -319,7 +335,7 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
         raise_to("approve", r14, f"built from a message flagged as a possible injection ({', '.join(flagged)})")
         needs = needs or "flagged_message"
 
-    if action.kind in CONTACT and p and p.status == "handed_to_owner":
+    if action.kind in CONTACT and p and p.status == "handed_to_owner" and not f.handed_with:
         raise_to("approve", "handoff", "this person was handed to the owner: anything sent to them waits for the owner")
         needs = needs or "handed_to_owner"
 

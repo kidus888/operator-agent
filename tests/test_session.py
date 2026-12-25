@@ -86,10 +86,10 @@ def test_a_session_loads_its_brief_takes_its_events_once_and_stops_on_the_kill_s
         assert json.loads(row["payload"])["payload"]["payload"] == {"note": "a day passes"}
         assert s.store.one("SELECT COUNT(*) AS n FROM events WHERE key LIKE 'simhours:%'")["n"] == 1
 
-        # the scheduler's week started the lead; its report waits: the adapter is not mapped
+        # the scheduler's week started the lead; its report waits: this session has no world to act in
         await _until(lambda: s.store.one("SELECT 1 FROM outbox WHERE kind='notify_owner'") is not None)
         report = s.store.one("SELECT state, error FROM outbox WHERE kind='notify_owner'")
-        assert report["state"] in ("pending", "sending") and "not mapped" in (report["error"] or "")
+        assert report["state"] in ("pending", "sending") and "no world to act in" in (report["error"] or "")
 
         status = (await _call(c, "status", {}))["output"]
         assert status["state"] == "open" and status["agent_runs"] >= 1 and status["actions_done"] == 0

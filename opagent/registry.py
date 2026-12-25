@@ -300,6 +300,27 @@ def change(store, kind: str, key: str, edit: Callable[[dict], object], *, by: st
         return _append(store, kind, key, body, cur, by=by, why=why, clock=clock, root=root)
 
 
+def add(store, kind: str, key: str, body: dict, *, by: str, why: str, clock=None, root: Path = ROOT) -> dict:
+    """A new entry (version 1), checked with every other current entry like a change; an entry that exists already
+    gets `body` as its next version instead (T13: a Sim Hours session's products, read from the world's pages)."""
+    with store.tx():
+        if current(store, kind, key) is not None:
+            def replace(b: dict) -> None:
+                lineage = b["lineage"]
+                b.clear()
+                b.update(copy.deepcopy(body), id=key, lineage=lineage)
+            return change(store, kind, key, replace, by=by, why=why, clock=clock, root=root)
+        at = clock.iso() if clock is not None else date.today().isoformat()
+        body = {**copy.deepcopy(body), "id": key, "version": 1, "lineage": [{"version": 1, "by": by, "at": at, "why": why}]}
+        seed = as_seed(store)
+        getattr(seed, FOLDER[kind])[key] = body
+        bad = problems(seed, root)
+        if bad:
+            raise RegistryError(bad)
+        _insert(store, kind, key, body, by=by, why=why, clock=clock)
+        return body
+
+
 def rollback(store, kind: str, key: str, to_version: int, *, by: str, why: str, clock=None, root: Path = ROOT) -> dict:
     """A new version whose content is that of `to_version`; the versions between stay in the history."""
     with store.tx():
