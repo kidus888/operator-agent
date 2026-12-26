@@ -238,7 +238,10 @@ def test_each_port_is_the_worlds_tool_with_our_key(tmp_path):
                                   summary="pilot")
         tool, args = FakeWorld.calls[-1]
         assert tool == "teamchat_request_approval" and args["amount"] == 300000 and args["channel"] == "#owner-approvals"
-        assert args["subject"] == "pilot order pilot-a-v1 (a)"      # the tool asks for "a ticket or an order id"
+        # the subject is the lead_id and nothing else, or the owner's approval does not match (the organisers'
+        # note, 2026-12-26); the rest goes in the reason
+        assert args["subject"] == "a"
+        assert args["reason"].startswith("pilot_order for a, order pilot-a-v1") and "pilot" in args["reason"]
         got = await p.approvals.decisions(0)
         assert [(d["key"], d["decision"], d["by"]) for d in got] == [("act-1", "approved", "owner")]
         assert await p.approvals.decisions(got[-1]["seq"]) == []

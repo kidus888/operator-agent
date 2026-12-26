@@ -37,11 +37,13 @@ def store(tmp_path):
     s.close()
 
 
-def _run(fake, store, until, *, key=KEY, timeout=15.0, contract=None, crash_stop=None, max_poll_failures=0):
+def _run(fake, store, until, *, key=KEY, timeout=15.0, contract=None, crash_stop=None, max_poll_failures=0,
+         **relay_kw):
     """Run a relay on `store` until `until()` holds (or the time is up); returns the relay."""
     contract = contract or contract_check(store)
     logs = []
-    relay = Relay(fake.url, key, contract, pollers=2, wait_s=1, log=logs.append, max_poll_failures=max_poll_failures)
+    relay = Relay(fake.url, key, contract, pollers=2, wait_s=1, log=logs.append, max_poll_failures=max_poll_failures,
+                  **relay_kw)
     relay.logs = logs
 
     async def go():
@@ -212,3 +214,34 @@ def test_polls_that_keep_failing_end_the_relay_to_be_started_again(fake, store):
     assert any("polls failed in a row" in line for line in relay.logs)
     calm = _run(fake, store, lambda: False, timeout=2.5, max_poll_failures=3)        # polls answered: no restart
     assert not calm.restart
+
+
+def test_a_reply_that_hangs_holds_up_no_other_and_is_sent_again(fake, store):
+    # final attempt 3 (2026-12-26): an event answered in time was sent 8 minutes late, behind a call that hung on the
+    # one connection every reply went out on ("one slow call can't block the next event", the organisers' note)
+    slow = fake.offer("call", "echo", {"request_id": "r-slow", "payload": {}}, deadline_s=12)
+    fake.hang_replies.add(slow)
+    others = [fake.offer("call", "echo", {"request_id": f"r-{i}", "payload": {}}, deadline_s=12) for i in range(3)]
+    start = time.time()
+    _run(fake, store, lambda: all(fake.items[m]["answer"] for m in [slow, *others]), timeout=12, send_limit_s=1.5)
+    took = {r["message_id"]: r["at"] - start for r in fake.replies if r["status"] == "accepted"}
+    assert set(took) == {slow, *others}
+    assert max(took[m] for m in others) < 4                      # not held behind the reply that hung
+    assert took[slow] < 6                                        # sent again on a fresh connection, before the hang ends
+
+
+def test_sends_that_keep_failing_end_the_relay_to_be_started_again(fake, store):
+    mids = [fake.offer("call", "echo", {"request_id": f"r-h{i}", "payload": {}}, deadline_s=20) for i in range(3)]
+    fake.hang_replies.update(mids)
+    fake.hang_s = 4.0
+    relay = _run(fake, store, lambda: False, timeout=15, send_limit_s=0.5, max_send_failures=3)
+    assert relay.restart and any("sends failed in a row" in line for line in relay.logs)
+
+
+def test_a_reply_carries_no_number_with_a_decimal_point():
+    # Sim Hours saved a reply holding a decimal number as empty (the organisers' note, 2026-12-26)
+    from opagent.relay import no_decimals
+    got = no_decimals({"at": 1798278231.1875277, "n": 3.0, "ok": True, "k": 7, "cost": 0.0021, "s": "1.5",
+                       "usage": [{"cost_usd": 0.25, "tokens": 12}], "none": None})
+    assert got == {"at": "1798278231.1875277", "n": 3, "ok": True, "k": 7, "cost": "0.0021", "s": "1.5",
+                   "usage": [{"cost_usd": "0.25", "tokens": 12}], "none": None}

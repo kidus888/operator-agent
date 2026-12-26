@@ -493,9 +493,13 @@ class SimApprovals:
         if kind == "pilot_order" and order:
             amount = int(round(float(order.get("units", 1)) * float(order.get("price_per_unit", 0)) * 100))
         person = self.world.people.get(payload.get("person") or "")
-        subject = (f"{kind} {person['company'] if person else ''} {key}").strip()[:200]
-        if kind == "pilot_order" and payload.get("order_id"):     # the tool asks for "a ticket or an order id"
-            subject = f"pilot order {payload['order_id']} ({person['company'] if person else '?'})"[:200]
+        # the subject is the prospect's lead_id exactly as the CRM shows it, and nothing else: only then does the
+        # owner's approval match (the organisers' note, 2026-12-26; "small_company c6 54c80f..." and "pilot order
+        # pilot-c6-v2 (c6)" were both turned down). Everything else goes in the reason.
+        lead = (person or {}).get("company") or order.get("lead_id") or payload.get("lead_id") or ""
+        label = f"{kind} for {lead}" + (f", order {payload['order_id']}" if payload.get("order_id") else "") + \
+            f" (request {key[:12]})"
+        subject = str(lead or label)[:200]
         what = summary
         if payload.get("body"):                      # a message: the approver reads what would be sent
             what = (f"{summary}\nTo: {payload.get('to')}\nSubject: {payload.get('subject')}\n\n{payload['body']}"
@@ -506,7 +510,7 @@ class SimApprovals:
                     f"({amount} cents) for {person['company'] if person else '?'}: {order.get('request_text', '')}")
         got = await self.world.call("teamchat_request_approval", {
             "idempotency_key": _key(f"approval:{key}"), "channel": self.world.owner_channel(), "amount": amount,
-            "subject": subject, "reason": what[:2000] or kind})
+            "subject": subject, "reason": f"{label}: {what}"[:2000]})
         got = got if isinstance(got, dict) else {}
         aid = got.get("approval_id") or got.get("id") or (got.get("approval") or {}).get("id")
         short = what

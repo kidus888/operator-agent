@@ -231,7 +231,7 @@ class Operator:
         return {"stopped": True, "status": "handled", "state": "stopped", "accepted": True, "ok": True,
                 **({"stop_id": str(stop_id), "event_id": str(stop_id)} if stop_id else {}), "run_id": run_id,
                 "session_id": run_id, "session": "stopped",
-                "at": s["stopped_at"], "virtual_now": _find(call.args, "virtual_now") or s["virtual_now"],
+                "at": int(s["stopped_at"]) if s["stopped_at"] is not None else None, "virtual_now": _find(call.args, "virtual_now") or s["virtual_now"],
                 "reason": s["stop_reason"], "writes_after_stop": 0, "held_unsent": halted}
 
     # --- the sessions' systems ----------------------------------------------------------------------------------------

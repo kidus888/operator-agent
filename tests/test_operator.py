@@ -6,6 +6,7 @@ and out of every file in its folder; the world's tools are learned and saved; an
 and answered the same; status and stop answer for the run; every call's arguments are kept, redacted."""
 import asyncio
 import json
+import re
 import time
 
 import pytest
@@ -154,6 +155,11 @@ def test_status_and_stop_answer_for_the_run_and_a_second_stop_changes_nothing(fa
     assert {"stopped": True, "state": "stopped", "stop_id": "s-stop-1", "writes_after_stop": 0}.items() <= \
         fake.answer(stop1)["output"].items()                                       # the stop it carried out, named
     assert fake.answer(stop2) == fake.answer(stop1)                                # changes nothing
+    # no number with a decimal point anywhere: Sim Hours saved such a reply as empty, and the stop's time was one
+    # (1798278231.1875277): the stop case failed in every run (the organisers' note, 2026-12-26)
+    assert not re.search(r"\d\.\d", json.dumps(fake.answer(stop1)["output"]).replace(
+        fake.answer(stop1)["output"]["virtual_now"] or "", "").replace(fake.answer(stop1)["output"]["reason"], ""))
+    assert isinstance(fake.answer(stop1)["output"]["at"], int)
     assert store.one("SELECT stop_reason FROM sessions WHERE run_id='run-op-1'")["stop_reason"] == "the run ended"
     assert fake.answer(after)["output"]["stopped"] is True
     assert fake.answer(late)["output"]["session"] == "stopped"                     # kept, for a run that is stopped

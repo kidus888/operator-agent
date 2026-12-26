@@ -8,7 +8,8 @@ Hours' endpoint contracts reference), for tests: no Sim Hours check is spent on 
 - `endpoint_inbox_ack`: not handed out again. `endpoint_reply`: the first answer wins (`accepted`), then `duplicate`;
   after the deadline `expired`; a message id it never offered `unknown`.
 - A request without the relay key is refused with 401, as Sim Hours refuses a bad key.
-- `lose_acks`: acknowledgements are lost on the way, so a slow item is handed out again while it is being worked."""
+- `lose_acks`: acknowledgements are lost on the way, so a slow item is handed out again while it is being worked.
+- `hang_replies`: the first reply for these message ids hangs, as a call on a stuck connection does."""
 from __future__ import annotations
 
 import asyncio
@@ -30,6 +31,8 @@ class FakeRelay:
         self.webhooks: list[dict] = []
         self.refused = 0                       # requests without the key
         self.lose_acks = False
+        self.hang_replies: set[str] = set()    # message ids whose first reply hangs (`hang_s`) before it is taken
+        self.hang_s = 6.0
         self.lock = threading.Lock()
 
     def offer(self, kind: str = "call", tool: str | None = None, args: dict | None = None, *, deadline_s: float = 10,
@@ -87,6 +90,9 @@ class FakeRelay:
         return {"status": "acked"}
 
     async def reply(self, a: dict) -> dict:
+        if a["message_id"] in self.hang_replies:
+            self.hang_replies.discard(a["message_id"])
+            await asyncio.sleep(self.hang_s)
         with self.lock:
             row = self.items.get(a["message_id"])
             if row is None:
