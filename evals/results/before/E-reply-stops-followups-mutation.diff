@@ -1,0 +1,13 @@
+diff --git a/opagent/inbox.py b/opagent/inbox.py
+index 633fbb9..61fd0b6 100644
+--- a/opagent/inbox.py
++++ b/opagent/inbox.py
+@@ -97,8 +97,6 @@ class Inbox:
+                     if person["stage"] in ("new", "qualified", "contacted"):
+                         changes["stage"] = "replied"
+                     self.people.update(person["id"], **changes)
+-                    self.store.execute("UPDATE timers SET state='cancelled' WHERE subject=? AND kind='followup.due' "
+-                                       "AND state='pending'", person["id"])       # they wrote: no follow-up is due
+                     self.emit(f"reply:{m['event_id']}", "reply.received", person["id"],
+                               {"event_id": m["event_id"], "flagged": det.detected})
+                     self._mark("mail", m["seq"])

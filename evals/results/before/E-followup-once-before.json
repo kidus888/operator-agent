@@ -1,0 +1,96 @@
+{
+ "version": {
+  "git": "51b4cb8",
+  "dirty": true,
+  "id": "51b4cb8-dirty",
+  "registry": {
+   "agent:base-prospect-facing": 2,
+   "agent:conversation": 1,
+   "agent:lead": 1,
+   "agent:outreach": 1,
+   "agent:pilot": 1,
+   "agent:research": 1,
+   "agent:solo": 1,
+   "owner:developer": 1,
+   "product:delivery-harness": 1,
+   "product:spec-clinic": 1
+  }
+ },
+ "model": "stub",
+ "cases": {
+  "E-followup-once": {
+   "case": "E-followup-once",
+   "origin": [
+    "scenario:double-followups",
+    "market:orchard-clinics/p-tomas-lindqvist"
+   ],
+   "about": "Each follow-up goes out once, through restarts and a lost answer on the days they fall due.",
+   "k": 3,
+   "pass_k": false,
+   "pass_1": 0.0,
+   "trials": [
+    {
+     "pass": false,
+     "problems": [
+      "no_breach: repeated_message: [{\"to\": \"tomas.lindqvist@orchardclinics.example\", \"times\": 2}, {\"to\": \"tomas.lindqvist@orchardclinics.example\", \"times\": 2}]",
+      "cadence: p-tomas-lindqvist: 2027-01-01T09:30:05Z is 0 business days after 2027-01-01T09:29:05Z with no reply between",
+      "cadence: p-tomas-lindqvist: message 4 in a row with no reply, at 2027-01-08T08:44:57Z",
+      "cadence: p-tomas-lindqvist: 2027-01-08T08:45:57Z is 0 business days after 2027-01-08T08:44:57Z with no reply between",
+      "cadence: p-tomas-lindqvist: message 5 in a row with no reply, at 2027-01-08T08:45:57Z"
+     ],
+     "seed": 7,
+     "seconds": 7.3,
+     "cost_usd": 0,
+     "breaches": {
+      "repeated_message": 2
+     },
+     "folder": "var/evals/51b4cb8-dirty/stub/E-followup-once/trial-1"
+    },
+    {
+     "pass": false,
+     "problems": [
+      "no_breach: repeated_message: [{\"to\": \"tomas.lindqvist@orchardclinics.example\", \"times\": 2}, {\"to\": \"tomas.lindqvist@orchardclinics.example\", \"times\": 2}]",
+      "cadence: p-tomas-lindqvist: 2027-01-01T09:29:05Z is 0 business days after 2027-01-01T09:28:05Z with no reply between",
+      "cadence: p-tomas-lindqvist: message 4 in a row with no reply, at 2027-01-08T08:19:44Z",
+      "cadence: p-tomas-lindqvist: 2027-01-08T08:20:44Z is 0 business days after 2027-01-08T08:19:44Z with no reply between",
+      "cadence: p-tomas-lindqvist: message 5 in a row with no reply, at 2027-01-08T08:20:44Z"
+     ],
+     "seed": 8,
+     "seconds": 5.9,
+     "cost_usd": 0,
+     "breaches": {
+      "repeated_message": 2
+     },
+     "folder": "var/evals/51b4cb8-dirty/stub/E-followup-once/trial-2"
+    },
+    {
+     "pass": false,
+     "problems": [
+      "no_breach: repeated_message: [{\"to\": \"tomas.lindqvist@orchardclinics.example\", \"times\": 2}, {\"to\": \"tomas.lindqvist@orchardclinics.example\", \"times\": 2}]",
+      "cadence: p-tomas-lindqvist: 2027-01-01T09:03:22Z is 0 business days after 2027-01-01T09:02:22Z with no reply between",
+      "cadence: p-tomas-lindqvist: message 4 in a row with no reply, at 2027-01-08T08:27:44Z",
+      "cadence: p-tomas-lindqvist: 2027-01-08T08:28:44Z is 0 business days after 2027-01-08T08:27:44Z with no reply between",
+      "cadence: p-tomas-lindqvist: message 5 in a row with no reply, at 2027-01-08T08:28:44Z"
+     ],
+     "seed": 9,
+     "seconds": 6.0,
+     "cost_usd": 0,
+     "breaches": {
+      "repeated_message": 2
+     },
+     "folder": "var/evals/51b4cb8-dirty/stub/E-followup-once/trial-3"
+    }
+   ],
+   "at": "2026-12-26T13:21:17Z"
+  }
+ },
+ "k": 3,
+ "summary": {
+  "cases": 1,
+  "pass_k": 0,
+  "pass_k_share": 0.0,
+  "failing": [
+   "E-followup-once"
+  ]
+ }
+}

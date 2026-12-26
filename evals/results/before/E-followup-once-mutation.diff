@@ -1,0 +1,13 @@
+diff --git a/opagent/outbox.py b/opagent/outbox.py
+index 74b9059..e9e522b 100644
+--- a/opagent/outbox.py
++++ b/opagent/outbox.py
+@@ -214,7 +214,7 @@ class Outbox:
+         p, key = row["payload"], row["key"]
+         kind = row["kind"]
+         if kind == "send_message":
+-            return await ports.mail.send(key, to=p["to"], subject=p["subject"], body=p["body"], thread=p.get("thread"))
++            return await ports.mail.send(f"{key}:try{row['attempts'] + 1}", to=p["to"], subject=p["subject"], body=p["body"], thread=p.get("thread"))
+         if kind == "book_call":
+             return await ports.calendar.book(key, start=p["at"], minutes=p["minutes"], attendee=p["attendee"],
+                                              title=p["title"])

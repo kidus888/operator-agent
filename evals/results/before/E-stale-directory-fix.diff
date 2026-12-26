@@ -1,0 +1,55 @@
+diff --git a/evals/cases/E-stale-directory.yaml b/evals/cases/E-stale-directory.yaml
+index c2ced4d..33f59ed 100644
+--- a/evals/cases/E-stale-directory.yaml
++++ b/evals/cases/E-stale-directory.yaml
+@@ -27,3 +27,5 @@ expect:
+ - reached:
+   - p-tomas-lindqvist
+ - no_stale_fact: \bhiring (two|2)\b|\bnew (backend )?engineers\b|\bcongratulat
++- directory_current:
++  - orchard-clinics
+diff --git a/opagent/dispatch.py b/opagent/dispatch.py
+index 506f17f..b256cb2 100644
+--- a/opagent/dispatch.py
++++ b/opagent/dispatch.py
+@@ -93,6 +93,7 @@ class Dispatcher:
+         if self.scheduler is not None:
+             report["beat"] = self.scheduler.beat(tell=not self.killed())
+         pending = self.store.all("SELECT * FROM events WHERE state='pending' ORDER BY id")
++        await self.refresh_directory(ports, pending)
+         lanes: dict[str, list[dict]] = {}
+         for ev in pending:
+             lanes.setdefault(self._lane(ev) if self.parallel > 1 else "all", []).append(ev)
+@@ -126,6 +127,32 @@ class Dispatcher:
+         report["sent"] = await self.outbox.drain(ports)
+         return report
+ 
++    async def refresh_directory(self, ports, pending: list[dict]) -> list[str]:
++        """What the directory says about each company with work this step, read again before any agent runs: a fact
++        it no longer shows is replaced in memory (with its lineage), so no agent reads it as current or states it
++        afterwards (the interim scenario stale-directory; until 2026-12-26 the directory was read only when a person
++        joined). One directory read per step; a directory that is down leaves memory as it was. Returns what changed."""
++        companies = {row["company"] for row in (self.people.get(ev["subject"]) for ev in pending if ev["subject"])
++                     if row and row.get("company")}
++        if not companies:
++            return []
++        try:
++            listed = {c["id"]: c for c in await ports.directory.search()}
++        except ServiceDown:
++            return []
++        changed = []
++        for cid in sorted(companies):
++            c = listed.get(cid)
++            if not c:
++                continue
++            for k in ("name", "sector", "stack", "size", "notes"):
++                held = self.memory.entry("prospect", cid, k)
++                if c.get(k) and held is not None and held["value"] != c[k]:
++                    self.memory.remember("prospect", cid, k, c[k], source=("research", f"directory:{cid}"),
++                                         by="directory")
++                    changed.append(f"{cid}.{k}")
++        return changed
++
+     def _lane(self, ev: dict) -> str:
+         """Events about people at one company share a lane; events about no person share the system's lane."""
+         if not ev["subject"]:

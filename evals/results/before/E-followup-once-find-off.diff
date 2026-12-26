@@ -1,0 +1,13 @@
+diff --git a/opagent/outbox.py b/opagent/outbox.py
+index 74b9059..f1b6122 100644
+--- a/opagent/outbox.py
++++ b/opagent/outbox.py
+@@ -129,7 +129,7 @@ class Outbox:
+             try:
+                 result = await self._do(row, ports)
+             except ServiceDown as e:
+-                found, result = await self._lookup(row, ports)         # the write may have happened: ask first
++                found, result = "absent", None                         # MUTATION: no find before the retry
+                 if found != "found":
+                     self.set(row["key"], state="pending", error=str(e)[:500],
+                              next_at=iso(self.clock.now() + backoff(tries)))

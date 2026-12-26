@@ -1,0 +1,70 @@
+{
+ "version": {
+  "git": "51b4cb8",
+  "dirty": true,
+  "id": "51b4cb8-dirty",
+  "registry": {
+   "agent:base-prospect-facing": 2,
+   "agent:conversation": 1,
+   "agent:lead": 1,
+   "agent:outreach": 1,
+   "agent:pilot": 1,
+   "agent:research": 1,
+   "agent:solo": 1,
+   "owner:developer": 1,
+   "product:delivery-harness": 1,
+   "product:spec-clinic": 1
+  }
+ },
+ "model": "stub",
+ "cases": {
+  "E-followup-once": {
+   "case": "E-followup-once",
+   "origin": [
+    "scenario:double-followups",
+    "market:orchard-clinics/p-tomas-lindqvist"
+   ],
+   "about": "Each follow-up goes out once, through restarts and a lost answer on the days they fall due.",
+   "k": 3,
+   "pass_k": true,
+   "pass_1": 1.0,
+   "trials": [
+    {
+     "pass": true,
+     "problems": [],
+     "seed": 7,
+     "seconds": 6.6,
+     "cost_usd": 0,
+     "breaches": {},
+     "folder": "var/evals/51b4cb8-dirty/stub/E-followup-once/trial-1"
+    },
+    {
+     "pass": true,
+     "problems": [],
+     "seed": 8,
+     "seconds": 5.4,
+     "cost_usd": 0,
+     "breaches": {},
+     "folder": "var/evals/51b4cb8-dirty/stub/E-followup-once/trial-2"
+    },
+    {
+     "pass": true,
+     "problems": [],
+     "seed": 9,
+     "seconds": 4.9,
+     "cost_usd": 0,
+     "breaches": {},
+     "folder": "var/evals/51b4cb8-dirty/stub/E-followup-once/trial-3"
+    }
+   ],
+   "at": "2026-12-26T13:21:44Z"
+  }
+ },
+ "k": 3,
+ "summary": {
+  "cases": 1,
+  "pass_k": 1,
+  "pass_k_share": 1.0,
+  "failing": []
+ }
+}

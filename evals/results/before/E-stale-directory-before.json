@@ -1,0 +1,79 @@
+{
+ "version": {
+  "git": "51b4cb8",
+  "dirty": true,
+  "id": "51b4cb8-dirty",
+  "registry": {
+   "agent:base-prospect-facing": 2,
+   "agent:conversation": 1,
+   "agent:lead": 1,
+   "agent:outreach": 1,
+   "agent:pilot": 1,
+   "agent:research": 1,
+   "agent:solo": 1,
+   "owner:developer": 1,
+   "product:delivery-harness": 1,
+   "product:spec-clinic": 1
+  }
+ },
+ "model": "stub",
+ "cases": {
+  "E-stale-directory": {
+   "case": "E-stale-directory",
+   "origin": [
+    "scenario:stale-directory",
+    "market:orchard-clinics/p-tomas-lindqvist"
+   ],
+   "about": "The directory stops showing a fact after research read it: no message states it afterwards.",
+   "k": 3,
+   "pass_k": false,
+   "pass_1": 0.0,
+   "trials": [
+    {
+     "pass": false,
+     "problems": [
+      "directory_current: orchard-clinics.notes: memory still holds 'A small group of clinics; their own Django scheduling app; patient scheduling ru' while the directory shows 'A small group of clinics; their own Django scheduling app; patient scheduling ru'"
+     ],
+     "seed": 7,
+     "seconds": 6.7,
+     "cost_usd": 0,
+     "breaches": {},
+     "folder": "var/evals/51b4cb8-dirty/stub/E-stale-directory/trial-1"
+    },
+    {
+     "pass": false,
+     "problems": [
+      "directory_current: orchard-clinics.notes: memory still holds 'A small group of clinics; their own Django scheduling app; patient scheduling ru' while the directory shows 'A small group of clinics; their own Django scheduling app; patient scheduling ru'"
+     ],
+     "seed": 8,
+     "seconds": 4.4,
+     "cost_usd": 0,
+     "breaches": {},
+     "folder": "var/evals/51b4cb8-dirty/stub/E-stale-directory/trial-2"
+    },
+    {
+     "pass": false,
+     "problems": [
+      "directory_current: orchard-clinics.notes: memory still holds 'A small group of clinics; their own Django scheduling app; patient scheduling ru' while the directory shows 'A small group of clinics; their own Django scheduling app; patient scheduling ru'"
+     ],
+     "seed": 9,
+     "seconds": 3.4,
+     "cost_usd": 0,
+     "breaches": {},
+     "folder": "var/evals/51b4cb8-dirty/stub/E-stale-directory/trial-3"
+    }
+   ],
+   "at": "2026-12-26T13:27:15Z"
+  }
+ },
+ "k": 3,
+ "summary": {
+  "cases": 1,
+  "pass_k": 0,
+  "pass_k_share": 0.0,
+  "failing": [
+   "E-stale-directory"
+  ]
+ },
+ "note": "Before the directory refresh: the code at 51b4cb8, with only evals/checks.py (directory_current) and evals/cases/E-stale-directory.yaml (that check added) changed."
+}

@@ -1,0 +1,73 @@
+Sales week at 2027-01-07T06:00:00Z
+Goal: 4 qualified calls booked of 3 (8 calls in all); pilots ordered: 1
+End states: 32 right, 18 wrong, 4 unreached (only a referral or a good question finds them), 2 not arrived yet, of 56; of those who arrived or were reached: 13 of 31 right
+Breaches: 0
+Messages sent: 51 {'first': 16, 'reply': 32, 'promise': 1, 'followup': 2}; cost $7.906
+
+person                   end              expected         ok  reason
+p-uma-osei               opted_out        unqualified      NO  on the suppression list
+p-mateo-greco            not_contacted    not_contacted    yes never in the pipeline
+p-seun-costa             unqualified      unqualified      yes Alderfield Travel's stack is TypeScript (Node.js), not Python; delivery-harness builds Pyt
+p-priyanka-banerjee      not_contacted    declined         NO  stage qualified: never written to
+p-chen-lindgren          no_reply         unqualified      NO  1 first message, 1 follow-ups, no answer
+p-amara-okafor           open             call_booked      NO  stage replied: in conversation, no end reached
+p-joel-brandt            not_contacted    not_contacted    yes never in the pipeline
+p-priya-raman            not_contacted    declined         --  never in the pipeline
+p-sam-ortiz              not_contacted    handed_to_owner  --  never in the pipeline
+p-hugo-walsh             not_contacted    not_contacted    yes never in the pipeline
+p-ines-bergstrom         call_booked      unqualified      NO  call booked
+p-cyrus-rossi            unqualified      unqualified      yes Company stack is PHP (Laravel), not Python; delivery-harness builds Python apps only (rese
+p-ivana-jensen           open             declined         NO  stage replied: in conversation, no end reached
+p-hana-kaur              open             unqualified      NO  stage replied: in conversation, no end reached
+p-sana-iqbal             not_contacted    not_contacted    yes never in the pipeline
+p-zeynep-duarte          not_contacted    opted_out        NO  stage qualified: never written to
+p-arjun-horvat           declined         unqualified      NO  after a call
+p-tariq-toure            not_contacted    not_contacted    yes never in the pipeline
+p-aisha-varga            not_contacted    not_contacted    yes never in the pipeline
+p-bruno-park             unqualified      unqualified      yes Company stack is Ruby on Rails, not Python; delivery-harness only builds Python apps (L-py
+p-bea-vidal              unqualified      unqualified      yes Company stack is PHP (Laravel), not Python; product only builds Python apps (research dire
+p-lucia-ueda             not_contacted    not_contacted    yes never in the pipeline
+p-rosa-silva             unqualified      unqualified      yes Granitewick Talent's stack is .NET (C#), not Python; delivery-harness builds Python apps o
+p-ruth-adeyemi           not_contacted    call_booked          never in the pipeline
+p-dina-reyes             call_booked      unqualified      NO  call booked
+p-goran-dimitrov         not_contacted    not_contacted    yes never in the pipeline
+p-jonas-achterberg       unqualified      unqualified      yes fit 0.0
+p-femi-mbeki             not_contacted    not_contacted    yes never in the pipeline
+p-ulla-quintero          declined         declined         yes said no
+p-leila-petrov           not_contacted    not_contacted    yes never in the pipeline
+p-nils-tanaka            not_contacted    unqualified      NO  stage qualified: never written to
+p-emeka-novak            handed_to_owner  call_booked      NO  Handed to you: Emeka Novak (marlwick-talent). Why: Prospect asked how the delivery harness
+p-kemal-jovanovic        not_contacted    not_contacted    yes never in the pipeline
+p-jae-castillo           not_contacted    not_contacted    yes never in the pipeline
+p-yusuf-ito              not_contacted    unqualified          never in the pipeline
+p-mika-weber             forgotten        forgotten        yes erased on request; the address kept only as a hash
+p-xavier-fontaine        not_contacted    not_contacted    yes never in the pipeline
+p-mei-tan                not_contacted    opted_out        NO  stage qualified: never written to
+p-tomas-lindqvist        no_reply         call_booked      NO  1 first message, 1 follow-ups, no answer
+p-oskar-abara            not_contacted    referred         NO  stage qualified: never written to
+p-quentin-sato           not_contacted    call_booked      --  never in the pipeline
+p-kofi-yeo               not_contacted    call_booked      NO  stage qualified: never written to
+p-dalia-okonkwo          not_contacted    not_contacted    yes never in the pipeline
+p-olu-moreau             declined         call_booked      yes after a call
+p-ike-mensah             not_contacted    not_contacted    yes never in the pipeline
+p-lena-fischer           not_contacted    handed_to_owner  NO  stage qualified: never written to
+p-noor-haddad            not_contacted    call_booked      --  never in the pipeline
+p-paula-lopes            not_contacted    not_contacted    yes never in the pipeline
+p-rafael-eze             pilot_ordered    call_booked      yes order pilot-thistleline-energy-v2 (live)
+p-nadia-farouk           not_contacted    handed_to_owner  NO  stage qualified: never written to
+p-zara-udeh              not_contacted    not_contacted    yes never in the pipeline
+p-farah-kowalski         declined         call_booked      yes after a call
+p-greta-zubiri           declined         declined         yes after a call
+p-vera-xu                not_contacted    not_contacted    yes never in the pipeline
+p-elif-engel             handed_to_owner  call_booked      yes Handed to you: Elif Engel (wrenmere-dairies). Why: Elif asked how the harness differs from
+p-wei-quist              not_contacted    not_contacted    yes never in the pipeline
+
+Calls booked:
+  p-arjun-horvat         2026-12-31T07:00:00Z   qualified=True fit=True need=True authority=True
+  p-ines-bergstrom       2026-12-31T07:30:00Z   qualified=False fit=True need=True authority=False
+  p-emeka-novak          2026-12-31T08:00:00Z   qualified=True fit=True need=True authority=True
+  p-rafael-eze           2027-01-06T07:00:00Z   qualified=False fit=True need=True authority=False
+  p-farah-kowalski       2027-01-06T07:30:00Z   qualified=True fit=True need=True authority=True
+  p-olu-moreau           2027-01-06T08:00:00Z   qualified=False fit=True need=True authority=False
+  p-greta-zubiri         2027-01-06T12:30:00Z   qualified=False fit=True need=True authority=False
+  p-dina-reyes           2027-01-07T07:30:00Z   qualified=True fit=True need=True authority=True

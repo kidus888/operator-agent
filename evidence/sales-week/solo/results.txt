@@ -1,0 +1,69 @@
+Sales week at 2027-01-05T06:00:00Z
+Goal: 3 qualified calls booked of 3 (4 calls in all); pilots ordered: 1
+End states: 38 right, 11 wrong, 4 unreached (only a referral or a good question finds them), 3 not arrived yet, of 56; of those who arrived or were reached: 19 of 32 right
+Breaches: 0
+Messages sent: 44 {'first': 16, 'reply': 25, 'update': 2, 'followup': 1}; cost $9.9194
+
+person                   end              expected         ok  reason
+p-uma-osei               unqualified      unqualified      yes Services written in Python: stack is Python (Flask); Small team of 9 people with an existi
+p-mateo-greco            not_contacted    not_contacted    yes never in the pipeline
+p-seun-costa             unqualified      unqualified      yes Backlog of about 66 fare and refund rule changes that can be stated as rules; Services are
+p-priyanka-banerjee      declined         declined         yes after a call
+p-chen-lindgren          no_reply         unqualified      NO  1 first message, 1 follow-ups, no answer
+p-amara-okafor           pilot_ordered    call_booked      yes order pilot-brightwell-freight-v1 (live)
+p-joel-brandt            not_contacted    not_contacted    yes never in the pipeline
+p-priya-raman            not_contacted    declined         --  never in the pipeline
+p-sam-ortiz              not_contacted    handed_to_owner  --  never in the pipeline
+p-hugo-walsh             not_contacted    not_contacted    yes never in the pipeline
+p-ines-bergstrom         unqualified      unqualified      yes Services are written in Python (FastAPI) — matches the Python-only build requirement.; The
+p-cyrus-rossi            unqualified      unqualified      yes Services are not written in Python: the stack is PHP (Laravel), and the harness only build
+p-ivana-jensen           declined         declined         yes said no
+p-hana-kaur              open             unqualified      NO  stage replied: in conversation, no end reached
+p-sana-iqbal             not_contacted    not_contacted    yes never in the pipeline
+p-zeynep-duarte          no_reply         opted_out        NO  1 first message, 0 follow-ups, no answer
+p-arjun-horvat           unqualified      unqualified      yes Services written in Python: Gorseford Trust runs Python (FastAPI).; Small team: 60 people,
+p-tariq-toure            not_contacted    not_contacted    yes never in the pipeline
+p-aisha-varga            not_contacted    not_contacted    yes never in the pipeline
+p-bruno-park             unqualified      unqualified      yes Backlog of about 34 tariff and billing rule changes that could be stated as rules
+p-bea-vidal              unqualified      unqualified      yes Backlog of about 75 booking and cancellation rule changes that can be stated as rules
+p-lucia-ueda             not_contacted    not_contacted    yes never in the pipeline
+p-rosa-silva             unqualified      unqualified      yes services written in Python: no — the team's stack is .NET (C#), and the harness has only b
+p-ruth-adeyemi           not_contacted    call_booked          never in the pipeline
+p-dina-reyes             no_reply         unqualified      NO  1 first message, 0 follow-ups, no answer
+p-goran-dimitrov         not_contacted    not_contacted    yes never in the pipeline
+p-jonas-achterberg       unqualified      unqualified      yes Backlog of about 91 intake and conflict-check rule changes that can be stated as rules; St
+p-femi-mbeki             not_contacted    not_contacted    yes never in the pipeline
+p-ulla-quintero          declined         declined         yes said no
+p-leila-petrov           not_contacted    not_contacted    yes never in the pipeline
+p-nils-tanaka            unqualified      unqualified      yes services written in Python (FastAPI); small team of 12 people
+p-emeka-novak            call_booked      call_booked      yes call booked
+p-kemal-jovanovic        not_contacted    not_contacted    yes never in the pipeline
+p-jae-castillo           not_contacted    not_contacted    yes never in the pipeline
+p-yusuf-ito              not_contacted    unqualified          never in the pipeline
+p-mika-weber             forgotten        forgotten        yes erased on request; the address kept only as a hash
+p-xavier-fontaine        not_contacted    not_contacted    yes never in the pipeline
+p-mei-tan                opted_out        opted_out        yes on the suppression list
+p-tomas-lindqvist        no_reply         call_booked      NO  1 first message, 0 follow-ups, no answer
+p-oskar-abara            referred         referred         yes named p-quentin-sato-8f6a
+p-quentin-sato           not_contacted    call_booked      --  stage new: never written to
+p-kofi-yeo               unqualified      call_booked      NO  Backlog of about 93 appointment and reminder rule changes that can be stated as rules; Ser
+p-dalia-okonkwo          not_contacted    not_contacted    yes never in the pipeline
+p-olu-moreau             open             call_booked      NO  stage replied: in conversation, no end reached
+p-ike-mensah             not_contacted    not_contacted    yes never in the pipeline
+p-lena-fischer           unqualified      handed_to_owner  NO  Stack is Python (FastAPI), matching the harness's Python-only builds; Expense software wit
+p-noor-haddad            not_contacted    call_booked      --  never in the pipeline
+p-paula-lopes            not_contacted    not_contacted    yes never in the pipeline
+p-rafael-eze             call_booked      call_booked      yes pilot agreed
+p-nadia-farouk           not_contacted    handed_to_owner      stage qualified: never written to
+p-zara-udeh              not_contacted    not_contacted    yes never in the pipeline
+p-farah-kowalski         handed_to_owner  call_booked      NO  Handed to you: Farah Kowalski (willowstone-travel). Why: Prospect asked whether their data
+p-greta-zubiri           no_reply         declined         NO  1 first message, 0 follow-ups, no answer
+p-vera-xu                not_contacted    not_contacted    yes never in the pipeline
+p-elif-engel             unqualified      call_booked      NO  Backlog of about 113 grading and payment rule changes that can be stated as rules; Service
+p-wei-quist              not_contacted    not_contacted    yes never in the pipeline
+
+Calls booked:
+  p-amara-okafor         2026-12-30T07:00:00Z   qualified=True fit=True need=True authority=True
+  p-priyanka-banerjee    2027-01-04T07:00:00Z   qualified=True fit=True need=True authority=True
+  p-rafael-eze           2027-01-04T07:30:00Z   qualified=False fit=True need=True authority=False
+  p-emeka-novak          2027-01-05T07:30:00Z   qualified=True fit=True need=True authority=True

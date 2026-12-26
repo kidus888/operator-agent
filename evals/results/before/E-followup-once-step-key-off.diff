@@ -1,0 +1,13 @@
+diff --git a/opagent/executor.py b/opagent/executor.py
+index 275ba51..83db3d5 100644
+--- a/opagent/executor.py
++++ b/opagent/executor.py
+@@ -847,7 +847,7 @@ class Executor:
+             if mk == "first":
+                 base = f"send:{subject}:first"
+             elif mk == "followup":
+-                base = f"send:{subject}:followup:{person['first_messages']}:{person['followups_since_reply'] + 1}"
++                base = f"send:{subject}:followup:{person['first_messages']}:{person['followups_since_reply'] + 1}:{secrets.token_hex(4)}"
+             elif mk == "promise":                   # one message for each promise kept
+                 base = f"send:{subject}:promise:{action.commitment}"
+             elif mk == "update":                    # one piece of news per event (a poll, a wait)

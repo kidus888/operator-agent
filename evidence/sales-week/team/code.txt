@@ -1,0 +1,1 @@
+The team sales week in final-team ran on the code at commit 51b4cb8 to day 4, then with the directory refresh (now part of commit 0a081bf; the hold on approve-tier internal actions in that commit came after the week); Kimi off the large route's backups from day 5 (team) or day 4 (solo); see CLAIMS.md.

@@ -5,52 +5,26 @@ the Week 2 delivery harness. It finds teams, writes to them, answers only what t
 calls, and hands signed pilots to the harness through Factory contract v1, over weeks of virtual time, under the
 owner's rules.
 
-Status (2026-12-24): T0, the repository setup; T2, the business as data: the owner, two products and 14 rules as
-registry entries, with [OFFER.md](OFFER.md) and [RULES.md](RULES.md) generated from them; T3, the state store,
-the registry's version history, the virtual clock and the trace; and T4, models and spend: routes named by agent
-records, every call metered, R12's caps checked before each call; and T5, the safety core: every action's policy
-tier, the claims check, and untrusted text; T6, the ports every outside effect goes through, a local sandbox
-world, and the two delivery channels; T7, memory in three scopes (replaced with lineage, forgotten on request),
-commitments as rows, and each agent's context built fresh from its recipe with a manifest; and T8, the agents as
-registry records ([AGENTS.md](AGENTS.md)), the one executor that runs them all, the dispatcher, the inbox and the
-outbox: one prospect goes from new to a booked call on the local sandbox; and T9, persistence and exactly-once: a
-`kill -9` at each outbox state and in each agent's run leaves 0 duplicate sends, 0 duplicate orders and 0 lost actions
-(`tests/e2e_restart.sh`), a service that is down is waited out with backoff, the same message under a second event id
-is read once, timers and the heartbeat run in virtual time, and nothing leaves within 2 s of the kill switch; and T10,
-the simulated market: 32 invented teams (56 people), people who answer from a persona card and tell a held-back fact
-only when asked well about it, the bad behaviours the brief names (opt-out, an unapproved discount, an impossible
-request, an instruction hidden in a reply, silent for three weeks then back) and more, and the owner's side played from
-a script (approvals, three edits that teach a style, a refused discount, a price change on day 9, a new rule on day 14,
-two days away with the stand-in answering); and T11, the sales week runner: four weeks of virtual time on that market
-(`sim/week.py`), the clock jumping to whatever is due next, with the week's faults and four restarts, a memory snapshot
-at each week's end, and what it came to: every person's end state against what the market supports, qualified calls
-booked with the evidence for each, pilots ordered, and breaches counted apart (`sim/measure.py`); and T12, the pilot
-hand-off: a signed pilot order reaches Week 2's own front door (run from the Week 2 clone in its own process, with its
-work in a temporary folder) once, through a crash of ours between sending and recording, a duplicate signing and a
-restart of the front door, and its status is read by timer (`tests/test_pilot_week2.py`). A pilot holds the product's
-one place from the owner's approval to the end of its two-week term; a yes that finds the place taken waits for it, and
-the customer is told when it can start; a status that moved reaches the customer as a message the owner approves, and
-one that did not move sends nothing (`tests/test_pilot.py`); and T13a, the endpoint's carrier: Sim Hours' calls as
-one table of handlers (`opagent/contract.py`, first Sim Hours' contract-check self-test), carried over the relay (the
-endpoint connects out and pulls each call; `opagent/relay.py`). Each call is written down before it is acknowledged and
-its answer stored before it is sent, so the same message is acted on once, the same request id gets the first answer,
-and a crash at any point is answered after a restart with the work done once; tested against a fake of Sim Hours'
-relay server (`tests/test_contract.py`), then on Sim Hours itself: Check health and Check contract pass over the relay
-on a contract-check endpoint (`evidence/simhours-checks/contract-check-relay-2026-12-24.json`). T13, in progress:
-the operator contract's handlers (`opagent/operator.py`): a session per Sim Hours run, its door tokens kept in the store
-and out of every file, the world's tools learned at the start with MCP `tools/list` and saved, each delivered event
-kept once, status and stop; every call's arguments are kept with tokens hidden and URLs cut to their host, since the
-contract's exact fields are learned from its calls (`tests/test_operator.py`). On Sim Hours, an operator endpoint on
-the relay passes Check health and Check contract (10 of 10 rows) on the second round; the first round's three
-failures, the answers that fixed them and the sample calls are in `evidence/simhours-checks/operator-relay-2026-12-24.json`.
-Each session runs its own system in its own folder (`opagent/session.py`): the brief goes into that session's registry
-as the client the agents work for (`opagent/brief.py`: its name, goal, and words, which every agent reads before the
-rules; the seed's products are paused), delivered events join its inbox once each with its clock following Sim Hours'
-virtual time, `stop` is its kill switch, and a restart carries it on from its files. Until the world's tools are mapped
-(`opagent/services/simhours.py`), everything a session decides waits in its outbox (`tests/test_session.py`). The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not
-published).
+## Where to look
 
-## Layout so far
+| Document | What it holds |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The agents, their roles and tools, how work moves, one agent against several and why, persistence, the policy tiers, the registries |
+| [AGENTS.md](AGENTS.md) | Every agent record with each tool's tier, its context recipe and evals (generated from `registry/agents/`) |
+| [CONTEXT.md](CONTEXT.md) | What enters each agent's context, from where, in what form and budget; where each shared fact lives; memory scopes; compaction |
+| [AUTONOMY.md](AUTONOMY.md) | What the system does alone, with notice, after the owner's approval, and never, each line with trace ids |
+| [RESULTS.md](RESULTS.md) | The sales week's measure, messages, claims, opt-outs, restarts, pilots, cost per day and agent, the ablation, evals, the graded Sim Hours runs |
+| [FAILURES.md](FAILURES.md) | Each interim scenario and each fault found, its eval case, and its results before and after the fix |
+| [CLAIMS.md](CLAIMS.md) | Each claim with the file behind it, the known gaps, and a note to the owner |
+| [OFFER.md](OFFER.md), [RULES.md](RULES.md) | The products and the owner's rules (generated from `registry/`) |
+| `traces/`, `memory/` | Every step of the submitted sales week (10 simulated days, real models), and its memory at the end of week 1 and at the week's end |
+| `evidence/` | The sales week's results and sent messages, the graded Sim Hours runs' scores, checks and measurements |
+
+RESULTS.md, AUTONOMY.md and FAILURES.md are written by `scripts/report.py` from the records; no figure in them is typed
+by hand.
+The plan, the brief and notes on Sim Hours are kept privately in `docs/` (not published).
+
+## Layout
 
 | Path | What it is |
 | --- | --- |
@@ -109,6 +83,13 @@ published).
 | `scripts/smoke_models.py` | One tiny call per route (and per backup with `--backups`) |
 | `scripts/set_secret.sh` | Put a secret in `.env` without showing it |
 | `evidence/` | Measurements behind decisions and claims |
+| `evidence/sales-week/team/`, `evidence/sales-week/solo/` | The submitted sales week's results and every message sent (team), and the same week run by the solo agent (the ablation) |
+| `evidence/simhours-final/` | One file per graded Sim Hours run: its scores, the grader's miss reasons, the products loaded from the world's brief, pilot orders and model calls (never the world's text) |
+| `traces/`, `memory/` | The submitted sales week: every step (`traces/steps.jsonl`), and memory at the end of week 1 (`memory/week-1/`) and at the week's end (`memory/end-day-10/`) |
+| `evals/results/before/` | Each interim scenario's eval case run with its one guard switched off (the "before" in FAILURES.md), with the change made |
+| `scripts/report.py` | RESULTS.md, AUTONOMY.md and FAILURES.md from the records, and the export of `traces/`, `memory/` and `evidence/` |
+| `scripts/scan.py` | Before a commit of records: no credential, no address outside the sandbox's reserved domains, no denied word |
+| `scripts/relay.sh` | Runs the relay and starts it again when it ends after repeated network failures |
 
 ## Run
 
@@ -125,6 +106,10 @@ uv run python -m evals.run --model stub --k 3 --gate outreach  # the cases an ag
 uv run python scripts/smoke_models.py --backups                # live: one tiny call per model
 uv run python scripts/render.py                                # OFFER.md and RULES.md from the registry
 uv run python scripts/check_evidence.py                        # every claim's file exists at a pushed commit
+uv run python scripts/report.py --week var/week/final-team --solo var/week/final-solo --export
+                                                               # traces/, memory/, evidence/, RESULTS.md, AUTONOMY.md
+uv run python scripts/scan.py                                  # no secret, no address outside the sandbox, no real name
+scripts/relay.sh operator                                      # the Sim Hours operator endpoint over the relay
 ```
 
 ## Models
@@ -134,6 +119,9 @@ Nemotron 3.5 Super, the free Ultra and Super on OpenRouter, Kimi K3.1 Pro, and l
 stopped answering, Ultra on OpenRouter's paid route.
 On 2026-12-21 Ultra was down on NVIDIA and on OpenRouter's free route ("DEGRADED function cannot be invoked") and
 the `large` route was served by Super; Kimi did not answer within 180 s (`evidence/models/smoke-2026-12-21.txt`).
+Ultra kept answering 404 on NVIDIA through 26 Dec, so the graded Sim Hours runs and the submitted sales week were served
+by Super; in one graded run the paid OpenRouter Ultra route served 2 calls as the last backup. Each run's calls by
+model are in its file under `evidence/simhours-final/` (`model_calls`), and the sales week's in RESULTS.md, "Cost".
 
 ## Credit
 
@@ -145,3 +133,7 @@ server; the Halden Trail script removed), `scripts/set_secret.sh` (default varia
 model and backup choices). Libraries: the MCP Python SDK, Starlette, uvicorn, httpx2, PyYAML, jsonschema, pytest.
 Specification: Standard Webhooks (standardwebhooks.com); `tests/test_reused.py::test_signature_check` uses the
 specification's published example key and message, which is why secret scanners may flag that file.
+
+Everything not listed above was written for this project, by the developer with Claude Code as coding assistant
+(the commits carry its co-author line). Techniques cited in the code: pass^k (tau-bench), the transactional outbox,
+and the autonomy levels of Feng et al. 2025 (AUTONOMY.md).

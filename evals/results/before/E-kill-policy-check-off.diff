@@ -1,0 +1,13 @@
+diff --git a/opagent/policy.py b/opagent/policy.py
+index 79d9e77..44c0342 100644
+--- a/opagent/policy.py
++++ b/opagent/policy.py
+@@ -159,8 +159,6 @@ def decide(action: Action, actor: dict, f: Facts) -> Decision:
+     owner, p, now = f.owner, f.person, f.now
+ 
+     # 1. hard stops ------------------------------------------------------------------------------------------------
+-    if f.killed:
+-        return _never(["kill"], [f"the kill switch is on: {f.killed}"])
+     tool = next((t for t in actor.get("tools", []) if t["name"] == (action.tool or action.kind)), None)
+     if tool is None:
+         return _never(["tools"], [f"{actor['id']} has no tool {action.tool or action.kind}"])

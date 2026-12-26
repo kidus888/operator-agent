@@ -1,0 +1,13 @@
+diff --git a/opagent/outbox.py b/opagent/outbox.py
+index 74b9059..eeb0734 100644
+--- a/opagent/outbox.py
++++ b/opagent/outbox.py
+@@ -119,8 +119,6 @@ class Outbox:
+         once when the kill switch is on. Returns the rows that ended (done or failed)."""
+         ended = await self.recover(ports, models=models, run=run)
+         for row in self.pending():
+-            if self._killed():
+-                break
+             probe("pending", row)
+             tries = row["attempts"] + 1
+             if not self._claim(row["key"], tries):            # carried out meanwhile: one drainer per state file
