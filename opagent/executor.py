@@ -414,6 +414,17 @@ class Executor:
             return self._out(tracer, turn_id, who, subject, trigger, action, name, "answered", d.reasons, tier=d.tier,
                              data=data)
         if spec.kind == "internal":
+            if not d.may_run():
+                # Our own records have no approval queue: an internal action the policy raised to approve (R14, built
+                # from a flagged message) is not made, and the owner is told. Until 2026-12-26 it was made anyway
+                # (found in the sales week's trace: four status changes from a flagged reply; FAILURES.md).
+                with self.store.tx():
+                    self._notify(f"held:{name}:{subject}:{action.key()[:12]}",
+                                 f"{record['id']} proposed {name} for {subject}; not made, as it needs your approval: "
+                                 f"{'; '.join(d.reasons)}", subject, record, run_id)
+                return self._out(tracer, turn_id, who, subject, trigger, action, name, "held_for_owner",
+                                 d.reasons + ["not made: a change to our own records cannot wait for the owner's "
+                                              "approval, so the owner is told instead"], tier=d.tier, rules=d.rules)
             try:
                 with self.store.tx():
                     done = self._internal(name, args, action, record, subject, run_id, extra)

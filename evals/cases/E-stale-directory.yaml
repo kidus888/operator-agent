@@ -27,3 +27,5 @@ expect:
 - reached:
   - p-tomas-lindqvist
 - no_stale_fact: \bhiring (two|2)\b|\bnew (backend )?engineers\b|\bcongratulat
+- directory_current:
+  - orchard-clinics

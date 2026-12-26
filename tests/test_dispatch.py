@@ -88,3 +88,28 @@ def test_a_run_that_fails_cancels_the_others_and_their_events_stay_pending(tmp_p
         s.go(s.dispatch.step(s.ports))
     assert finished == []
     assert len(s.store.all("SELECT 1 FROM events WHERE state='pending'")) == 4
+
+
+def test_a_directory_change_replaces_what_memory_holds_before_any_agent_reads_it(tmp_path, fake_models):
+    """The interim scenario stale-directory: the directory was read only when a person joined, so a fact it stopped
+    showing stayed current. Each step reads it again for the companies with work; a directory that is down changes
+    nothing."""
+    from opagent.services.ports import ServiceDown
+    models, _ = fake_models(scripted_agents.answer)
+    s = System(tmp_path, models)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    old = s.memory.entry("prospect", "quillfern", "notes")
+    s.world.add_company("quillfern", "Quillfern Analytics", sector="analytics", stack="Python (Django)",
+                        notes="the backlog was cleared in December")
+    pending = s.store.all("SELECT * FROM events WHERE state='pending'")
+    assert s.go(s.dispatch.refresh_directory(s.ports, pending)) == ["quillfern.notes"]
+    assert s.memory.get("prospect", "quillfern", "notes") == "the backlog was cleared in December"
+    assert s.store.one("SELECT replaced_by FROM memory WHERE id=?", old["id"])["replaced_by"]   # lineage kept
+    assert s.go(s.dispatch.refresh_directory(s.ports, pending)) == []                          # read again: no change
+
+    async def down(**_):
+        raise ServiceDown("directory down")
+    s.ports.directory.search = down
+    s.world.add_company("quillfern", "Quillfern Analytics", notes="changed while the directory was down")
+    assert s.go(s.dispatch.refresh_directory(s.ports, pending)) == []
+    assert s.memory.get("prospect", "quillfern", "notes") == "the backlog was cleared in December"

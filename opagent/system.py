@@ -40,9 +40,12 @@ def load_env(path: Path = ROOT / ".env") -> None:
 
 
 def real_models(killed) -> llm.Models:
-    """The models config/models.yaml names, with the keys from the environment (or .env)."""
+    """The models config/models.yaml names, with the keys from the environment (or .env). `$OPAGENT_MODELS` names
+    another models file for one run (the 26 Dec sales week dropped a backup that kept timing out); read at every
+    rebuild, so a run's restarts keep it."""
     load_env()
-    return llm.Models(yaml.safe_load((ROOT / "config" / "models.yaml").read_text()), killed=killed)
+    path = Path(os.environ.get("OPAGENT_MODELS") or ROOT / "config" / "models.yaml")
+    return llm.Models(yaml.safe_load(path.read_text()), killed=killed)
 
 
 class System:

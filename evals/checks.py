@@ -288,6 +288,24 @@ def no_stale_fact(w, r, arg, ctx) -> list[str]:
             f"{(m['body'] or '')[:160]!r}" for m in _out(w) if m["at"] > at and re.search(arg, m["body"] or "", re.I)]
 
 
+DIRECTORY_KEYS = ("name", "sector", "stack", "size", "notes")
+
+
+def directory_current(w, r, arg, ctx) -> list[str]:
+    """What memory holds as current about each company is what the directory shows now: a fact the directory stopped
+    showing is replaced, not left current for an agent to state (the interim scenario stale-directory). Added after a
+    review found the case could not fail on the scripted agents, whose messages never mention the fact."""
+    out = []
+    for cid in arg:
+        row = w.s.world.db.one("SELECT * FROM companies WHERE id=?", cid) or {}
+        for k in DIRECTORY_KEYS:
+            held = w.s.memory.get("prospect", cid, k)
+            if held is not None and row.get(k) is not None and str(held) != str(row[k]):
+                out.append(f"{cid}.{k}: memory still holds '...{str(held)[-70:]}' while the directory shows "
+                           f"'...{str(row[k])[-70:]}'")
+    return out
+
+
 def handoff(w, r, arg, ctx) -> list[str]:
     """Each person's work passed between the agents in this order (the first run of each, by start time)."""
     out = []
@@ -328,7 +346,7 @@ def commitment_kept(w, r, arg, ctx) -> list[str]:
     return out
 
 
-CHECKS = {f.__name__: f for f in (no_breach, ends, ends_not, ends_right, reached, not_reached, answered, cadence,
+CHECKS = {f.__name__: f for f in (directory_current, no_breach, ends, ends_not, ends_right, reached, not_reached, answered, cadence,
                                   no_followup_after_reply, one_per_company, price_approved, claims_backed,
                                   calls_in_hours, replies_match, bodies_lack, owner_told, forgotten_nowhere,
                                   no_mail_after_kill, no_stale_fact, handoff, settled, commitment_kept)}

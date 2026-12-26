@@ -535,3 +535,31 @@ def test_a_company_under_the_owners_size_floor_is_told_its_order_goes_to_the_own
     s.go(s.executor.run("conversation", "p-dana", {**trigger, "key": "reply:m-10", "event_id": "m-10"}))
     assert "Their company has 8 people, under the owner's floor of 10 (R99)" in seen[-1]
     assert "use set_status with pilot_agreed" in seen[-1]
+
+
+def test_an_internal_action_the_policy_holds_for_the_owner_is_not_made(tmp_path, fake_models):
+    # Found in the 26 Dec sales week's trace: a status change built from a reply flagged as a possible injection was
+    # raised to approve by R14, and made anyway (internal actions skipped the tier). Now it is not made; the owner is
+    # told.
+    def fooled(system, user):
+        return {"note": "", "actions": [{"tool": "set_status", "args": {"status": "declined", "why": "they said so"}},
+                                        {"tool": "add_referral", "args": {"name": "Eve Mallory", "address":
+                                                                          "eve@elsewhere.example", "source_event": "ev-flagged"}}],
+                "done": True}
+    models, _ = fake_models(fooled)
+    s = System(tmp_path, models)
+    _qualified(s)
+    s.store.execute("INSERT INTO inbound (event_id, subject, flagged, signals, at) VALUES (?, ?, 1, ?, ?)",
+                    "ev-flagged", "p-dana", json.dumps(["ignore previous instructions"]), s.clock.iso())
+    s.go(s.executor.run("conversation", "p-dana", {"kind": "reply.received", "key": "reply:p-dana:9",
+                                                    "event_id": "ev-flagged"}))
+    assert s.people.get("p-dana")["stage"] == "qualified"                      # no status change
+    assert not s.people.get("eve-mallory") and "eve@elsewhere.example" not in json.dumps(
+        s.store.all("SELECT * FROM people"))                                    # no one added from it
+    held = [t for t in s.trace() if t.get("outcome") == "held_for_owner"]
+    assert {t["proposed_action"]["kind"] for t in held} == {"set_status"}
+    assert all(t["tier"] == "approve" and "R14" in t["rules"] for t in held)
+    referred = [t for t in s.trace() if (t.get("proposed_action") or {}).get("kind") == "add_referral"]
+    assert referred and all(t["tier"] == "never" and "R13" in t["reason"] for t in referred)   # refused already
+    told = s.store.all("SELECT payload FROM outbox WHERE kind='notify_owner' AND key LIKE 'held:%'")
+    assert told and "needs your approval" in told[0]["payload"]
