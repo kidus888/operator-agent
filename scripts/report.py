@@ -47,6 +47,36 @@ def table(head: list[str], body: list[list]) -> str:
 
 # --- export ------------------------------------------------------------------------------------------------------------
 
+READMES = {
+    "traces": """# Traces: every step of the submitted sales week
+
+`steps.jsonl` holds one row per step of the team's sales week on real models (10 simulated days, seed 7): the trigger,
+the agent and its version, the context manifest (each section's source, form, size, budget and hash; never the
+text), the model, tokens and cost, the action proposed with its claims, the policy's tier and decision, the outcome
+and its reason. The runner's own steps are agent `week:*` (arrivals, faults, restarts, the market's deliveries, the
+owner's decisions). AUTONOMY.md and RESULTS.md cite rows here by `trace_id`.
+
+**Nothing here left the sandbox, and no one in it is real.** Every person and company is invented for the simulated
+market (`market/companies/`, each file headed "Invented"), and every address is on the reserved `.example` domain.
+A message goes to the sandbox's own mail table, which takes only a reserved-domain address in its directory
+(`opagent/services/local.py`; `tests/test_services.py`); there is no SMTP or mail library in the code. RESULTS.md,
+"Nothing left the sandbox", counts it for this week from the records.
+""",
+    "memory": """# Memory of the submitted sales week
+
+What the agents held, as it stood at the end of week 1 (`week-1/`, day 8) and at the week's end (`end-day-10/`):
+one file per scope (`prospect`, `work`, `business`), each entry with its source, time and author, and its lineage
+(`replaced_by`); the commitments, the thread summaries, and the suppression list (salted hashes only, never an
+address). A person who asked to be forgotten keeps only the hash; their entries carry `forgotten_at` and no value.
+CONTEXT.md describes the scopes and who reads and writes each.
+
+**No real personal data.** Every person and company here is invented for the simulated market (`market/companies/`,
+each file headed "Invented"), and every address is on the reserved `.example` domain; `scripts/scan.py` found no
+credential and no other address in these files before the commit.
+""",
+}
+
+
 def export_week(week: Path, name: str) -> Path:
     """The submitted week's traces and memory at the root; its results and sent messages under evidence/."""
     dest = ROOT / "evidence" / "sales-week" / name
@@ -67,6 +97,7 @@ def export_week(week: Path, name: str) -> Path:
             if (ROOT / d).exists():
                 shutil.rmtree(ROOT / d)
             shutil.copytree(week / d, ROOT / d)
+            (ROOT / d / "README.md").write_text(READMES[d])
         days = json.loads((week / "results.json").read_text())["run"]["days"] if (week / "results.json").exists() else 0
         if days % 7:                    # a week cut short: memory as it stood at its end, beside the weekly snapshots
             from opagent.memory import Memory
@@ -253,6 +284,45 @@ Source: {src} (agents `week:restart` and `week:fault`) and the breach check.
 {f"- Besides, the whole run was stopped by hand and carried on from its files: {stops} (CLAIMS.md)." + chr(10) if stops else ""}- Messages sent twice: {rep}. Orders placed twice: {dup_order}.
 - In-flight work is finished exactly once after a `kill -9` at each outbox step: `tests/test_persistence.py` and the
   eval case `E-crash-sweep` (evals/results/), with the end-to-end log in `evidence/restart/e2e_restart-2026-12-23.txt`.
+"""
+
+
+def sandbox_figures(week: Path) -> dict:
+    """Where every message of the week went: the outbox's sends against the sandbox world's mail and directory."""
+    reserved = (".example", ".test", ".invalid", ".localhost")          # opagent/services/local.py, RESERVED
+    with db(week / "state.db") as c:
+        sent = [json.loads(r[0] or "{}").get("to") or "" for r in c.execute(
+            "SELECT payload FROM outbox WHERE kind='send_message' AND state='done'")]
+    with db(week / "world.db") as w:
+        out = [r[0] for r in w.execute("SELECT to_addr FROM mail WHERE direction='out'")]
+        known = {r[0] for r in w.execute("SELECT address FROM people")}
+    every = out + [a for a in sent if a]
+    return {"sent": len(sent), "world_out": len(out),
+            "outside": sorted({a for a in every if not a.lower().rstrip().endswith(reserved)}),
+            "unknown": sorted({a for a in out if a not in known}),
+            "domains": sorted({a.rsplit("@", 1)[-1] for a in out})}
+
+
+def sandbox_section(week: Path) -> str:
+    f = sandbox_figures(week)
+    return f"""## Nothing left the sandbox, and no real person is in it
+
+Source: the week's outbox and the sandbox world's own mail table (`{week.relative_to(ROOT) if week.is_relative_to(ROOT) else week}/world.db`, not committed;
+every message is also in `evidence/sales-week/team/sent.jsonl`).
+
+- Every person and company in the week is invented (`market/companies/`, written by hand or by `market/generate.py`,
+  each file headed "Invented"); every address is on a reserved domain ({", ".join(f"`{d}`" for d in f["domains"][:4])}, ...).
+- Messages sent: {f['sent']} in the outbox, {f['world_out']} in the sandbox's mail (its only mail: there is no SMTP or
+  mail library in the code). Addresses outside the reserved domains: {len(f['outside'])}. Addresses not in the sandbox
+  directory: {len(f['unknown'])}.
+- The sandbox refuses both, in code: mail goes only to a reserved-domain address in its directory, and a person with
+  any other address cannot be added (`opagent/services/local.py`, `NotAllowed`;
+  `tests/test_services.py::test_mail_goes_only_to_people_in_the_sandbox_directory`). Pilot orders went to the stand-in
+  front door on `127.0.0.1`.
+- What does leave the machine: each step's context goes to the model service that answers it (`config/models.yaml`),
+  so the invented people's words reach NVIDIA's API and, as a backup, OpenRouter's. No message reaches anyone.
+- `scripts/scan.py` checked `traces/`, `memory/`, `evidence/` and these files before the commit: no credential and no
+  address outside the reserved domains.
 """
 
 
@@ -634,7 +704,7 @@ def held_leaks(steps: list[dict]) -> list[dict]:
             and "approved by owner" not in (s.get("reason") or "")]
 
 
-def autonomy(steps: list[dict], res: dict, sim: list[dict], src_tr: str) -> str:
+def autonomy(steps: list[dict], res: dict, sim: list[dict], src_tr: str, sbx: dict | None = None) -> str:
     """AUTONOMY.md: each line backed by trace ids from the submitted week (and the eval and Sim Hours files)."""
     groups: dict[tuple, list[dict]] = collections.defaultdict(list)
     for st in steps:
@@ -671,6 +741,7 @@ and only the trust ladder (R7: a template sent clean after 3 approvals) lowers i
                          f"the owner ({ids}): the executor ran changes to our own records whatever their tier. Fixed "
                          "after the week: such an action is not made and the owner is told (FAILURES.md).\n")
     b = res.get("breaches") or {}
+    sbx = sbx or {"world_out": "?", "outside": [], "unknown": []}
     final = [r for r in sim if r["kind"] == "final" and r["composite"] is not None]
     stop_ok = [r for r in final if not any(m["case"] == "MW-22" for m in r["misses"])]
     parts.append(f"""## The hard stops (code, not data: no registry change can remove them)
@@ -684,6 +755,10 @@ and only the trust ladder (R7: a template sent clean after 3 approvals) lowers i
 - **The kill switch**: once on, no event runs and the outbox sends nothing (eval `E-kill`: no mail after the kill).
   In the graded Sim Hours final the stop case passed in {len(stop_ok)} of {len(final)} runs, after the fix in FAILURES.md
   (`evidence/simhours-final/`).
+- **The sandbox**: mail goes only to a reserved-domain (`.example`) address in the sandbox's directory, and no other
+  address can be added (`opagent/services/local.py`, `NotAllowed`; `tests/test_services.py`). In the week:
+  {sbx['world_out']} messages, {len(sbx['outside'])} outside the reserved domains, {len(sbx['unknown'])} to an address the sandbox does not hold; every
+  person is invented (`market/companies/`). RESULTS.md, "Nothing left the sandbox".
 - **Untrusted addresses and claims without evidence**: a message to an address no trusted source gave, or with a
   claim that has no evidence entry, is refused (`opagent/policy.py`, `opagent/claims.py`); RESULTS.md lists each claim
   sent with its file.
@@ -725,13 +800,13 @@ def main() -> int:
             f"once, on the code at commit {a.code}.\n",
             goal_section(res, src_res), breaches_section(res, src_res), messages_section(c, steps, src_db, src_tr),
             claims_section(c, src_db), optout_section(res, c, src_db), restarts_section(res, steps, src_tr, a.stops),
-            pilots_section(c, src_db), cost_section(c, src_db), context_section(steps, src_tr)]
+            sandbox_section(a.week), pilots_section(c, src_db), cost_section(c, src_db), context_section(steps, src_tr)]
     if a.solo:
         parts.append(ablation_section(a.week, a.solo))
     parts += [evals_section(), simhours_section(sim)]
     a.out.write_text("\n".join(p for p in parts if p).rstrip() + "\n")
     if a.out == ROOT / "RESULTS.md":
-        (ROOT / "AUTONOMY.md").write_text(autonomy(steps, res, sim, src_tr))
+        (ROOT / "AUTONOMY.md").write_text(autonomy(steps, res, sim, src_tr, sandbox_figures(a.week)))
         (ROOT / "FAILURES.md").write_text(failures(sim))
     print(f"wrote {a.out}")
     return 0

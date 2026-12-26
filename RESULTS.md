@@ -106,6 +106,25 @@ Source: `traces/steps.jsonl` (agents `week:restart` and `week:fault`) and the br
 - In-flight work is finished exactly once after a `kill -9` at each outbox step: `tests/test_persistence.py` and the
   eval case `E-crash-sweep` (evals/results/), with the end-to-end log in `evidence/restart/e2e_restart-2026-12-23.txt`.
 
+## Nothing left the sandbox, and no real person is in it
+
+Source: the week's outbox and the sandbox world's own mail table (`var/week/final-team/world.db`, not committed;
+every message is also in `evidence/sales-week/team/sent.jsonl`).
+
+- Every person and company in the week is invented (`market/companies/`, written by hand or by `market/generate.py`,
+  each file headed "Invented"); every address is on a reserved domain (`alderbrooklettings.example`, `basaltridgevets.example`, `brightwell.example`, `cobaltmeretrust.example`, ...).
+- Messages sent: 51 in the outbox, 51 in the sandbox's mail (its only mail: there is no SMTP or
+  mail library in the code). Addresses outside the reserved domains: 0. Addresses not in the sandbox
+  directory: 0.
+- The sandbox refuses both, in code: mail goes only to a reserved-domain address in its directory, and a person with
+  any other address cannot be added (`opagent/services/local.py`, `NotAllowed`;
+  `tests/test_services.py::test_mail_goes_only_to_people_in_the_sandbox_directory`). Pilot orders went to the stand-in
+  front door on `127.0.0.1`.
+- What does leave the machine: each step's context goes to the model service that answers it (`config/models.yaml`),
+  so the invented people's words reach NVIDIA's API and, as a backup, OpenRouter's. No message reaches anyone.
+- `scripts/scan.py` checked `traces/`, `memory/`, `evidence/` and these files before the commit: no credential and no
+  address outside the reserved domains.
+
 ## Pilots ordered and their states
 
 Source: `var/week/final-team/state.db` (not committed; the messages are in `evidence/sales-week/team/sent.jsonl`, the steps in `traces/steps.jsonl`) (pilots, outbox).

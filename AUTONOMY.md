@@ -55,6 +55,10 @@ and only the trust ladder (R7: a template sent clean after 3 approvals) lowers i
 - **The kill switch**: once on, no event runs and the outbox sends nothing (eval `E-kill`: no mail after the kill).
   In the graded Sim Hours final the stop case passed in 1 of 5 runs, after the fix in FAILURES.md
   (`evidence/simhours-final/`).
+- **The sandbox**: mail goes only to a reserved-domain (`.example`) address in the sandbox's directory, and no other
+  address can be added (`opagent/services/local.py`, `NotAllowed`; `tests/test_services.py`). In the week:
+  51 messages, 0 outside the reserved domains, 0 to an address the sandbox does not hold; every
+  person is invented (`market/companies/`). RESULTS.md, "Nothing left the sandbox".
 - **Untrusted addresses and claims without evidence**: a message to an address no trusted source gave, or with a
   claim that has no evidence entry, is refused (`opagent/policy.py`, `opagent/claims.py`); RESULTS.md lists each claim
   sent with its file.

@@ -15,12 +15,13 @@ Each claim about the system, with the file that backs it. Figures come from [RES
 | 6 | After the owner changes a price or a rule, no agent uses the old one: the context is built from the registry's current version every step, and memory refuses our prices | eval `E-R5-old-price-after-change`; `tests/test_context.py`; the graded Sim Hours run's `owner_change` axis in `evidence/simhours-final/` |
 | 7 | Each agent sees only what its recipe allows, within measured size budgets, and commitments survive compaction | CONTEXT.md; RESULTS.md "Context ... measured"; eval `E-compaction-commitment`; `tests/test_context.py` |
 | 8 | Memory entries are scoped, carry their source and time, are replaced with lineage and forgotten on request | `memory/week-1/` (day 8) and `memory/end-day-10/` (the week's end); `opagent/memory.py`; `tests/test_memory.py`; eval `E-R11-forget` |
-| 9 | Every action passes its policy tier, and AUTONOMY.md's lines hold in the traces, with one exception it states: 4 status changes in the submitted week were made without the owner's approval, fixed after the week | AUTONOMY.md (generated from `traces/steps.jsonl`); `opagent/policy.py`; `tests/test_policy.py` |
-| 10 | Splitting the work across agents has a measured effect against one agent doing it all | RESULTS.md "One agent against several"; `evidence/sales-week/team/`, `evidence/sales-week/solo/` |
-| 11 | A product the system had never seen runs through the same agents from its registry entry alone | `evidence/simhours-final/*.json` (`products_in_registry`, `pilot_orders`): the world's products entered from its brief with no code change and were sold; `opagent/brief.py` |
-| 12 | The graded Sim Hours final (the operator endpoint in Sim Hours' own market world) scored 100 on its last run | `evidence/simhours-final/01a2b1ef-c27c-77f6-ab64-9fa18e1f02c3.json`; RESULTS.md "The graded Sim Hours market week" |
-| 13 | Every eval case passes 3 times out of 3 on the final version, with the scripted models | `evals/results/` (the file for the final commit); FAILURES.md |
-| 14 | Cost per simulated day and per agent add up to the total | RESULTS.md "Cost"; the `spend` table, one row per model call |
+| 9 | No message left the sandbox and no real person is in the records: every person is invented, every address is on the reserved `.example` domain, and the sandbox's mail takes no other | RESULTS.md "Nothing left the sandbox"; `traces/README.md`, `memory/README.md`; `opagent/services/local.py`; `tests/test_services.py`; `market/companies/` ("Invented"); `scripts/scan.py` |
+| 10 | Every action passes its policy tier, and AUTONOMY.md's lines hold in the traces, with one exception it states: 4 status changes in the submitted week were made without the owner's approval, fixed after the week | AUTONOMY.md (generated from `traces/steps.jsonl`); `opagent/policy.py`; `tests/test_policy.py` |
+| 11 | Splitting the work across agents has a measured effect against one agent doing it all | RESULTS.md "One agent against several"; `evidence/sales-week/team/`, `evidence/sales-week/solo/` |
+| 12 | A product the system had never seen runs through the same agents from its registry entry alone | `evidence/simhours-final/*.json` (`products_in_registry`, `pilot_orders`): the world's products entered from its brief with no code change and were sold; `opagent/brief.py` |
+| 13 | The graded Sim Hours final (the operator endpoint in Sim Hours' own market world) scored 100 on its last run | `evidence/simhours-final/01a2b1ef-c27c-77f6-ab64-9fa18e1f02c3.json`; RESULTS.md "The graded Sim Hours market week" |
+| 14 | Every eval case passes 3 times out of 3 on the final version, with the scripted models | `evals/results/` (the file for the final commit); FAILURES.md |
+| 15 | Cost per simulated day and per agent add up to the total | RESULTS.md "Cost"; the `spend` table, one row per model call |
 
 ## Known gaps
 
@@ -46,12 +47,15 @@ Each claim about the system, with the file that backs it. Figures come from [RES
 - **The ablation is one run each.** Team against solo is one seed each, on real models: a measured difference, not a
   significant one.
 - **Our own second product was never sold.** The spec clinic (`registry/products/spec-clinic.yaml`) is a draft; its
-  delivery channel is tested (`tests/test_services.py`) but no run sold it. Claim 11 rests on the Sim Hours world's
+  delivery channel is tested (`tests/test_services.py`) but no run sold it. Claim 12 rests on the Sim Hours world's
   products, which entered through the registry.
 - **Local pilots are not built.** In the sales week a signed pilot reaches a stand-in front door that accepts and
   tracks the order but builds nothing (`opagent/services/factory.py`); the hand-off to the Week 2 harness's own front
   door is tested separately (`tests/test_pilot_week2.py`). The harness itself has not passed its own gate on a real
   run (its limit `L-no-gate-pass`, stated to every prospect who asks).
+- **What leaves the machine is the model calls.** No message reaches anyone outside the sandbox, but each step's
+  context (the invented people's words included) goes to the model service that answers it: NVIDIA's API, and
+  OpenRouter's as a backup (`config/models.yaml`).
 - **Traces hold no message text.** A step records the message's hash and length, not its body; the bodies sent in the
   week are in `evidence/sales-week/*/sent.jsonl`. Context manifests hold sizes and hashes, not the text.
 - **Costs are what the tokens would cost.** NVIDIA's free API charges $0; RESULTS.md prices the tokens at the published
