@@ -502,3 +502,36 @@ def test_a_call_asked_for_while_the_calendar_is_down_is_not_lost(tmp_path, fake_
     s.go(s.executor.run("conversation", "p-dana", {"kind": "commitment.due", "key": f"due:{c['key']}",
                                                     "commitment": c["key"]}))
     assert [c["key"] for c in s.memory.open_commitments("p-dana") if "calendar" in c["key"]] == [c["key"]]
+
+
+def test_a_company_under_the_owners_size_floor_is_told_its_order_goes_to_the_owner(tmp_path, fake_models):
+    # final attempts 2 and 3 (2026-12-25/26): an 8-person company asked to order; told the floor only in the rules, the
+    # model handed it to the owner, and the order was never put to the owner for approval
+    seen = []
+
+    def model(system, user):
+        seen.append(user)
+        return {"note": "Read.", "actions": [], "done": True}
+    models, _ = fake_models(model)
+    s = System(tmp_path, models)
+    s.go(s.dispatch.add_prospect(s.ports, "p-dana"))
+    company = s.people.get("p-dana")["company"]
+    trigger = {"kind": "reply.received", "key": "reply:m-8", "event_id": "m-8"}
+
+    s.go(s.executor.run("conversation", "p-dana", trigger))
+    assert "under the owner's floor" not in seen[-1]                      # no floor in the owner's rules yet
+
+    def floor(o):
+        o["rules"].append({"id": "R99", "text": "Companies under 10 people: the owner approves each contact and order.",
+                           "scope": {"kind": "business"}, "owner": o["id"], "since": "2026-12-26",
+                           "enforced_by": ["gate"], "tier": "approve", "params": {"approve_below_company_size": 10},
+                           "source": {"kind": "owner_brief", "at": "2026-12-26"}})
+    registry.change(s.store, "owner", OWNER["id"], floor, by="owner", why="test")
+    s.memory.remember("prospect", company, "crm_size", 25, source=("research", "crm:quillfern"), by="directory")
+    s.go(s.executor.run("conversation", "p-dana", {**trigger, "key": "reply:m-9", "event_id": "m-9"}))
+    assert "under the owner's floor" not in seen[-1]                      # 25 people: over the floor
+
+    s.memory.remember("prospect", company, "crm_size", 8, source=("research", "crm:quillfern"), by="directory")
+    s.go(s.executor.run("conversation", "p-dana", {**trigger, "key": "reply:m-10", "event_id": "m-10"}))
+    assert "Their company has 8 people, under the owner's floor of 10 (R99)" in seen[-1]
+    assert "use set_status with pilot_agreed" in seen[-1]

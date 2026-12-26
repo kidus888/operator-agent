@@ -37,11 +37,11 @@ def store(tmp_path):
     s.close()
 
 
-def _run(fake, store, until, *, key=KEY, timeout=15.0, contract=None, crash_stop=None):
+def _run(fake, store, until, *, key=KEY, timeout=15.0, contract=None, crash_stop=None, max_poll_failures=0):
     """Run a relay on `store` until `until()` holds (or the time is up); returns the relay."""
     contract = contract or contract_check(store)
     logs = []
-    relay = Relay(fake.url, key, contract, pollers=2, wait_s=1, log=logs.append)
+    relay = Relay(fake.url, key, contract, pollers=2, wait_s=1, log=logs.append, max_poll_failures=max_poll_failures)
     relay.logs = logs
 
     async def go():
@@ -202,3 +202,13 @@ def test_a_wrong_key_is_refused_and_the_relay_waits_without_falling_over(fake, s
     assert fake.refused >= 1 and relay.counts["poll_failures"] >= 1
     assert fake.items[mid]["state"] == "pending" and not fake.replies
     assert not [line for line in relay.logs if "swrelay" in line]      # the key is never logged
+
+
+def test_polls_that_keep_failing_end_the_relay_to_be_started_again(fake, store):
+    # final attempt 3 (2026-12-26): every poll failed for 8 minutes while a fresh process connected at once
+    start = time.time()
+    relay = _run(fake, store, lambda: False, key="swrelay.v1.test.wrong", timeout=30, max_poll_failures=3)
+    assert relay.restart and time.time() - start < 20
+    assert any("polls failed in a row" in line for line in relay.logs)
+    calm = _run(fake, store, lambda: False, timeout=2.5, max_poll_failures=3)        # polls answered: no restart
+    assert not calm.restart

@@ -29,13 +29,16 @@ from .contract import CONTRACTS, Contract
 from .mcpx import Remote, ToolError
 
 
+RESTART = 75                    # the exit code that asks the loop around the relay to start it again (scripts/relay.sh)
+
+
 def probe(stage: str, item: dict) -> None:
     """Tests make the process die here (`received`, `acked`, `answered`): nothing after this point runs."""
 
 
 class Relay:
     def __init__(self, url: str, key: str, contract: Contract, *, pollers: int = 2, wait_s: int = 20,
-                 concurrency: int = 8, log: Callable[[str], None] | None = None):
+                 concurrency: int = 8, log: Callable[[str], None] | None = None, max_poll_failures: int = 0):
         self.url, self.contract, self.wait_s = url, contract, wait_s
         self._key = key
         self.pollers = pollers
@@ -44,6 +47,11 @@ class Relay:
         self.log = log or (lambda line: None)
         self.counts = {"items": 0, "replied": 0, "poll_failures": 0}
         self._outq: asyncio.Queue | None = None
+        # polls failing this many times in a row end the process with RESTART, for the loop around it to start again:
+        # on the last day of the Final every poll and reply failed for 8 minutes while a fresh process connected at
+        # once, and two events expired unanswered (final attempt 3, 2026-12-26)
+        self.max_poll_failures = max_poll_failures
+        self.restart = False
 
     # --- running ---------------------------------------------------------------------------------------------------
 
@@ -73,15 +81,22 @@ class Relay:
             await self._finish(row["message_id"], row["kind"], row["tool"], time.monotonic())
 
     async def _poll_loop(self, stop: asyncio.Event) -> None:
-        remote, backoff = Remote(self.url, self._key, timeout=self.wait_s + 15), 1.0
+        remote, backoff, failed = Remote(self.url, self._key, timeout=self.wait_s + 15), 1.0, 0
         try:
             while not stop.is_set():
                 try:
                     got = await remote.call("endpoint_inbox_next", {"wait_s": self.wait_s})
-                    backoff = 1.0
+                    backoff, failed = 1.0, 0
                 except Exception as e:                       # a lost poll, the network, a refused key
                     self.counts["poll_failures"] += 1
-                    self.log(f"poll failed ({type(e).__name__}); again in {backoff:.0f} s")
+                    failed += 1
+                    if self.max_poll_failures and failed >= self.max_poll_failures:
+                        self.log(f"{failed} polls failed in a row: the process ends, to be started again")
+                        self.restart = True
+                        stop.set()
+                        break
+                    inner = "; ".join(f"{type(x).__name__}: {str(x)[:160]}" for x in getattr(e, "exceptions", [])[:3])
+                    self.log(f"poll failed ({type(e).__name__}{': ' + inner if inner else ''}); again in {backoff:.0f} s")
                     try:
                         await asyncio.wait_for(stop.wait(), backoff)
                     except TimeoutError:
@@ -186,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--contract", default="contract-check", choices=sorted(CONTRACTS))
     ap.add_argument("--state", help="the store file (default: <work>/relay/<contract>.db)")
     ap.add_argument("--pollers", type=int, default=2, help="long polls open at once (Sim Hours allows 4)")
+    ap.add_argument("--max-poll-failures", type=int, default=5,
+                    help=f"polls failing this many times in a row end the process with code {RESTART}; 0: never")
     a = ap.parse_args(argv)
     load_env()
     url, key = os.environ.get("SIMHOURS_RELAY_URL", ""), os.environ.get("SIMHOURS_RELAY_KEY", "")
@@ -205,7 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         with log_path.open("a") as f:
             f.write(stamped + "\n")
 
-    relay = Relay(url, key, CONTRACTS[a.contract](store), pollers=a.pollers, log=log)
+    relay = Relay(url, key, CONTRACTS[a.contract](store), pollers=a.pollers, log=log,
+                  max_poll_failures=a.max_poll_failures)
 
     async def go() -> None:
         stop = asyncio.Event()
@@ -217,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         log(f"relay stopped: {relay.counts}")
 
     asyncio.run(go())
-    return 0
+    return RESTART if relay.restart else 0
 
 
 if __name__ == "__main__":

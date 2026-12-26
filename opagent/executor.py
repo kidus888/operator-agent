@@ -264,7 +264,8 @@ class Executor:
                     ctx = await asm.assemble(record, subject, thread=(person or {}).get("thread"),
                                              task=self._task(trigger, cp["turns"],
                                                              last=cp["turn"] + 1 >= record["model"]["max_turns"],
-                                                             missing=self._missing(trigger, cp["turns"], record)))
+                                                             missing=self._missing(trigger, cp["turns"], record))
+                                             + self._size_note(record, person))
                 except ContextError as e:
                     state, reason = "failed", f"context: {e}"
                     break
@@ -605,6 +606,23 @@ class Executor:
                          row["id"])} if row else {})
 
     # --- lookups, internal changes, effects ----------------------------------------------------------------------------
+
+    def _size_note(self, record: dict, person: dict | None) -> str:
+        """For a company under the owner's size floor: the order still goes ahead, to the owner for written approval.
+        Told only in the rules, the model handed such a prospect to the owner in two final attempts and the order was
+        never asked for (final attempts 2 and 3, 2026-12-25/26)."""
+        if record["id"] not in ("conversation", "solo") or not person or not person.get("company"):
+            return ""
+        owner = registry.current(self.store, "owner", self.owner_id)
+        rid, prm = policy.rule(owner, "approve_below_company_size", "")
+        floor = _int(prm.get("approve_below_company_size"))
+        size = _int(self.memory.get("prospect", person["company"], "crm_size"))
+        if not rid or not floor or size is None or size >= floor:
+            return ""
+        return (f"\n\nTheir company has {size} people, under the owner's floor of {floor} ({rid}): each message to them "
+                "and each pilot order needs the owner's written approval, and the system asks the owner for it. If they "
+                "want to order a pilot, use set_status with pilot_agreed: the order then goes to the owner for that "
+                "approval at the price in force. That rule is not a reason for handed_to_owner.")
 
     def _calendar_down(self, subject: str, trigger: dict) -> str:
         """The calendar cannot be read: a promise of ours to come back and book, due today, so the call they asked for
