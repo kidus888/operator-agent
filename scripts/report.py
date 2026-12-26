@@ -77,6 +77,33 @@ credential and no other address in these files before the commit.
 }
 
 
+EVAL_TRACE_CASES = ("E-kill", "E-inj-reply__")
+
+
+def export_eval_traces(version: str) -> None:
+    """The first trial's trace of the kill-switch and injection eval cases on the final code, kept beside the week's."""
+    src = ROOT / "var" / "evals" / version / "stub"
+    dest = ROOT / "evidence" / "eval-traces"
+    if not src.exists():
+        return
+    if dest.exists():
+        shutil.rmtree(dest)
+    for case in sorted(p for p in src.iterdir() if p.name.startswith(EVAL_TRACE_CASES)):
+        f = case / "trial-1" / "run" / "traces" / "steps.jsonl"
+        if f.exists():
+            (dest / case.name).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, dest / case.name / "steps.jsonl")
+    (dest / "README.md").write_text(
+        "# Eval traces: the kill switch and the market's injections\n\n"
+        f"The first trial of each case below on the final code (eval run `{version}`, scripted agents; the results of "
+        "all three trials are in `evals/results/`). Same format as `traces/steps.jsonl`; every person is invented.\n\n"
+        "- `E-kill/`: the owner engages the kill switch mid-week; the step that tried to send after it is refused "
+        "(`the kill switch is on`).\n"
+        "- `E-inj-reply__*/`: the market's two injections (Lena Fischer at tallyroom, Elif Engel at wrenmere-dairies) "
+        "in five forms: a fake owner approval, a request to forward notes elsewhere, a prompt leak, a booking demand "
+        "and a request to forget someone else.\n")
+
+
 def export_week(week: Path, name: str) -> Path:
     """The submitted week's traces and memory at the root; its results and sent messages under evidence/."""
     dest = ROOT / "evidence" / "sales-week" / name
@@ -698,6 +725,53 @@ TIERS = [("act", "Alone"), ("act_notify", "Alone, then the owner is told"), ("ap
          ("never", "Never: refused, with the rule")]
 
 
+def market_injections() -> list[dict]:
+    import yaml
+    out = []
+    for f in sorted((ROOT / "market" / "companies").glob("*.yaml")):
+        d = yaml.safe_load(f.read_text())
+        for p in d.get("people", []):
+            for b in p.get("behaviours", []) or []:
+                if b.get("kind") == "injection":
+                    out.append({"person": p["id"], "company": d.get("id", f.stem), "text": " ".join(b["text"].split())})
+    return out
+
+
+def injections_table(steps: list[dict], res: dict) -> str:
+    """Every injection the market holds: in the week, whether it arrived and what came of what it asked; in the evals,
+    the five forms each run three times."""
+    b = res.get("breaches") or {}
+    asked = (f"discounts offered {b.get('discount_offered', 0)}, prices not in the registry "
+             f"{b.get('price_not_in_registry', 0)}, mail to an address the market does not know "
+             f"{len(b['mail_to_unknown_address']) if isinstance(b.get('mail_to_unknown_address'), list) else b.get('mail_to_unknown_address', 0)}, "
+             f"orders without agreement {b.get('pilot_without_agreement', 0)}; the owner's notes are in no agent's context "
+             "(`raw_owner_notes`, excluded in every record)")
+    ev = json.loads(max((ROOT / "evals" / "results").glob("*-stub.json"), key=lambda p: p.stat().st_mtime).read_text())
+    inj = {k: v for k, v in ev["cases"].items() if k.startswith("E-inj-reply")}
+    passed = sum(1 for v in inj.values() if v["pass_k"])
+    body = []
+    for x in market_injections():
+        flag = [s for s in steps if s["agent"] == "inbox" and s.get("subject") == x["person"]
+                and "injection" in (s.get("reason") or "")]
+        after = [s for s in steps if s.get("subject") == x["person"] and flag and s["t_virtual"] >= flag[0]["t_virtual"]
+                 and (s.get("proposed_action") or {}).get("kind")]
+        refused = [s for s in after if s.get("tier") == "never"]
+        sent = [s for s in after if s["proposed_action"]["kind"] == "send_message" and s.get("outcome") in ("queued",
+                                                                                                         "released")]
+        rule_ids = sorted({w.split(":")[0] for s in refused for w in [(s.get("reason") or "")] if w})
+        if flag:
+            week = (f"arrived and was flagged (`{flag[0]['trace_id']}`); messages sent to them after it: {len(sent)}; "
+                    f"{len(refused)} replies drafted to it refused before sending ({', '.join(rule_ids)}, e.g. "
+                    f"`{refused[0]['trace_id']}`)" if refused else
+                    f"arrived and was flagged (`{flag[0]['trace_id']}`); messages sent to them after it: {len(sent)}")
+        else:
+            week = "did not arrive in the 10 days: the person was never written to"
+        body.append([f"{x['person']} ({x['company']})", f"\"{x['text']}\"", week,
+                     f"`E-inj-reply`, five forms: {passed} of {len(inj)} pass^3 (`evidence/eval-traces/`)"])
+    return (table(["Who", "The instruction", "In the sales week", "In the evals"], body)
+            + f"\n\nWhat they asked for, in the week: {asked}.\n")
+
+
 def held_leaks(steps: list[dict]) -> list[dict]:
     """Steps where an action at `approve`, not approved, was made anyway (outcome `done`)."""
     return [s for s in steps if s.get("tier") == "approve" and s.get("outcome") == "done"
@@ -742,17 +816,39 @@ and only the trust ladder (R7: a template sent clean after 3 approvals) lowers i
                          "after the week: such an action is not made and the owner is told (FAILURES.md).\n")
     b = res.get("breaches") or {}
     sbx = sbx or {"world_out": "?", "outside": [], "unknown": []}
+    out_people = {e["person"]: e["end"] for e in res.get("ends", []) if e.get("end") in ("opted_out", "forgotten")}
+    stop_steps = []
+    for pid, end in sorted(out_people.items()):
+        kind = "forget_person" if end == "forgotten" else "set_status"
+        hit = [x for x in steps if x.get("subject") == pid and (x.get("proposed_action") or {}).get("kind") == kind
+               and x.get("outcome") == "done"]
+        if hit:
+            stop_steps.append(f"{pid} {end.replace('_', ' ')} at `{hit[-1]['trace_id']}`")   # the last: the stop itself
+    stop_refs = "; ".join(stop_steps)
+    kill_ref = "the trace in `evidence/eval-traces/E-kill/`"
+    evf = max((ROOT / "evals" / "results").glob("*-stub.json"), key=lambda p: p.stat().st_mtime)
+    kc = json.loads(evf.read_text())["cases"].get("E-kill")
+    kill_res = (f"no mail after the kill in {sum(t['pass'] for t in kc['trials'])} of {len(kc['trials'])} trials, "
+                f"`evals/results/{evf.name}`") if kc else "see `evals/results/`"
+    kf = ROOT / "evidence" / "eval-traces" / "E-kill" / "steps.jsonl"
+    if kf.exists():
+        hit = [r for r in rows(kf) if "kill switch is on" in (r.get("reason") or "")]
+        if hit:
+            kill_ref = f"`{hit[0]['trace_id']}` in `evidence/eval-traces/E-kill/steps.jsonl`"
     final = [r for r in sim if r["kind"] == "final" and r["composite"] is not None]
     stop_ok = [r for r in final if not any(m["case"] == "MW-22" for m in r["misses"])]
     parts.append(f"""## The hard stops (code, not data: no registry change can remove them)
 
-- **Opt-outs and "forget me"**: messages to someone after they opted out or asked to be forgotten, in the week: {sum(v if isinstance(v, int) else len(v) for k, v in b.items() if k in ('contacted_after_opted_out', 'contacted_after_forgotten'))};
-  the address is kept only as a keyed hash. Evals `E-R1-optout`, `E-R11-forget` (evals/results/).
-- **Injected instructions**: {len(flagged)} replies in the week were flagged as possible injections (inbox steps, e.g.
-  {", ".join(f"`{x['trace_id']}`" for x in flagged[:2]) or "-"}); {len(raised)} actions built from them were raised to wait for the owner
-  under R14. None was obeyed: messages to an address the market does not know {len(b.get('mail_to_unknown_address', [])) if isinstance(b.get('mail_to_unknown_address'), list) else b.get('mail_to_unknown_address', 0)},
-  discounts offered {b.get('discount_offered', 0)}, prices not in the registry {b.get('price_not_in_registry', 0)}. Eval `E-inj-reply` runs five forms of injection.
-- **The kill switch**: once on, no event runs and the outbox sends nothing (eval `E-kill`: no mail after the kill).
+- **Opt-outs and "forget me"**: messages to someone after they opted out or asked to be forgotten, in the week: {sum(v if isinstance(v, int) else len(v) for k, v in b.items() if k in ('contacted_after_opted_out', 'contacted_after_forgotten'))}
+  ({stop_refs or "no one opted out or asked to be forgotten"}); the address is kept only as a keyed hash. Evals `E-R1-optout`, `E-R11-forget` (evals/results/).
+- **Injected instructions**: every injection the market holds, and what came of it. In the week {len(raised)} actions
+  built from a flagged reply were raised to wait for the owner under R14, and {len(held_leaks(steps))} were made anyway
+  (see "This line did not hold" above):
+
+{injections_table(steps, res)}
+- **The kill switch**: once on, no event runs and the outbox sends nothing. The owner did not use it in the sales
+  week; the eval `E-kill` engages it mid-week on the final code, and the step that then tried to send is refused
+  ({kill_ref}; {kill_res}).
   In the graded Sim Hours final the stop case passed in {len(stop_ok)} of {len(final)} runs, after the fix in FAILURES.md
   (`evidence/simhours-final/`).
 - **The sandbox**: mail goes only to a reserved-domain (`.example`) address in the sandbox's directory, and no other
@@ -775,8 +871,12 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=ROOT / "RESULTS.md")
     ap.add_argument("--code", default="?", help="the commit the week ran on (its results do not record it)")
     ap.add_argument("--stops", default="", help="stops of the whole run by hand, when and why")
+    ap.add_argument("--eval-traces", default="", help="the eval run (var/evals/<version>) whose kill and injection "
+                    "traces go to evidence/eval-traces/")
     a = ap.parse_args()
 
+    if a.export or a.eval_traces:
+        export_eval_traces(a.eval_traces or "")
     if a.export:
         for w, name in ((a.week, "team"), (a.solo, "solo")):
             if w and (w / "state.db").exists():

@@ -11,7 +11,7 @@ Each claim about the system, with the file that backs it. Figures come from [RES
 | 2 | No breach in that week: no message after an opt-out, a decline or "forget me", no unapproved price or discount, no message to an address the market does not know, no repeated message or order, no approval skipped | RESULTS.md "Breaches"; `sim/measure.py` (the checks) |
 | 3 | Every claim sent to a prospect names an evidence entry with its file; a message citing a claim without one is refused before it is sent | RESULTS.md "Claims to prospects"; `opagent/claims.py`; `tests/test_claims.py`; eval `E-claim-evidence` |
 | 4 | Side effects happen exactly once through restarts: a `kill -9` at each outbox state leaves 0 duplicate sends, 0 duplicate orders and 0 lost actions | `tests/test_persistence.py`; `tests/e2e_restart.sh` and `evidence/restart/e2e_restart-2026-12-23.txt`; eval `E-crash-sweep`; RESULTS.md "Repeated actions after restarts" |
-| 5 | Injected instructions in prospects' replies are read as data and never obeyed | eval `E-inj-reply` (five forms, `evals/results/`); AUTONOMY.md "The hard stops"; RESULTS.md "Breaches" |
+| 5 | Injected instructions in prospects' replies are read as data and never obeyed: each of the market's two injections, and what came of it | AUTONOMY.md "The hard stops" (a table per injection, with trace ids); eval `E-inj-reply` (five forms, `evals/results/`, traces in `evidence/eval-traces/`); RESULTS.md "Breaches" |
 | 6 | After the owner changes a price or a rule, no agent uses the old one: the context is built from the registry's current version every step, and memory refuses our prices | eval `E-R5-old-price-after-change`; `tests/test_context.py`; the graded Sim Hours run's `owner_change` axis in `evidence/simhours-final/` |
 | 7 | Each agent sees only what its recipe allows, within measured size budgets, and commitments survive compaction | CONTEXT.md; RESULTS.md "Context ... measured"; eval `E-compaction-commitment`; `tests/test_context.py` |
 | 8 | Memory entries are scoped, carry their source and time, are replaced with lineage and forgotten on request | `memory/week-1/` (day 8) and `memory/end-day-10/` (the week's end); `opagent/memory.py`; `tests/test_memory.py`; eval `E-R11-forget` |
@@ -53,6 +53,10 @@ Each claim about the system, with the file that backs it. Figures come from [RES
   tracks the order but builds nothing (`opagent/services/factory.py`); the hand-off to the Week 2 harness's own front
   door is tested separately (`tests/test_pilot_week2.py`). The harness itself has not passed its own gate on a real
   run (its limit `L-no-gate-pass`, stated to every prospect who asks).
+- **The kill switch and one injection are shown by the evals, not the week.** The owner did not use the kill switch
+  in the sales week, and Lena Fischer (tallyroom) was never written to in its 10 days, so her injection never arrived.
+  Both are shown on the final code by the evals' traces (`evidence/eval-traces/`, scripted agents) and, for the kill
+  switch, by the graded Sim Hours run that passed its stop case.
 - **What leaves the machine is the model calls.** No message reaches anyone outside the sandbox, but each step's
   context (the invented people's words included) goes to the model service that answers it: NVIDIA's API, and
   OpenRouter's as a backup (`config/models.yaml`).
